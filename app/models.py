@@ -114,6 +114,9 @@ class Exercise:
     
 @dataclass
 class UserProfile:
+    # NOTE: goal and max_workout_minutes are collected but not used by the generator yet.
+    # program choice is currently driven by days_per_week (template) plus equipment and exercise preferences.
+    # profiles are placeholders sent with each request until there is a front end to create them and a table to save them.
     goal: TrainingGoal
     experience: ExperienceLevel
     days_per_week: int

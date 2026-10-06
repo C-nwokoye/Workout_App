@@ -2,8 +2,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from app.database import initialize_full_schema, load_full_history, save_completed_workout
 from app.models import UserProfile
+from app.programs import generate_program_for_user
 from api.schemas import (
-    CompletedWorkoutInputSchema, CompletedWorkoutSchema, UserProfileInputSchema,
+    CompletedWorkoutInputSchema, CompletedWorkoutSchema, UserProfileInputSchema, WorkoutProgramSchema,
     completed_workout_to_domain, user_profile_to_domain,
 )
 
@@ -47,3 +48,12 @@ def get_user_profile(payload: UserProfileInputSchema) -> UserProfile:
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return user_profile
+
+@app.post("/workout-program", response_model=WorkoutProgramSchema)
+# POST because the profile is sent in the request body; nothing is saved
+def create_workout_program(payload: UserProfileInputSchema):
+    try:
+        profile = user_profile_to_domain(payload)
+        return generate_program_for_user(profile)
+    except ValueError as e: # unknown exercise ids, unsupported days per week, or no usable exercise for a slot
+        raise HTTPException(status_code=422, detail=str(e))

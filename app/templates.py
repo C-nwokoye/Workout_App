@@ -1,5 +1,5 @@
 # what templates exist
-from app.models import WorkoutSlot, WorkoutType, MovementPattern, ExerciseType, MuscleGroup, TrainingGoal
+from app.models import WorkoutSlot, WorkoutType, MovementPattern, ExerciseType, MuscleGroup, TrainingGoal, UserProfile
 
 
 UPPER_STRENGTH_TEMPLATE = [
@@ -78,3 +78,14 @@ FIVE_DAY_TEMPLATE = [
     (WorkoutType.PULL_HYPERTROPHY, PULL_HYPERTROPHY_TEMPLATE),
     (WorkoutType.LEGS_HYPERTROPHY, LEGS_HYPERTROPHY_TEMPLATE)
 ]
+
+# weekly templates keyed by how many days per week they cover
+WEEKLY_TEMPLATES = {
+    5: FIVE_DAY_TEMPLATE,
+}
+
+def select_weekly_template(profile: UserProfile) -> list[tuple[WorkoutType, list[WorkoutSlot]]]:
+    if profile.days_per_week not in WEEKLY_TEMPLATES:
+        supported = sorted(WEEKLY_TEMPLATES)
+        raise ValueError(f"No weekly template for {profile.days_per_week} days per week (supported: {supported})")
+    return WEEKLY_TEMPLATES[profile.days_per_week]

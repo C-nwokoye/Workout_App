@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.database import initialize_full_schema, load_full_history, save_completed_workout
 from app.models import WorkoutType
 import api.routes as routes_module
+from app.programs import generate_program_for_user
 
 TEST_DB_PATH = "test_workout_history.db"
 
@@ -21,6 +22,8 @@ def test_db(monkeypatch):
                          lambda: load_full_history(db_path=TEST_DB_PATH))
     monkeypatch.setattr(routes_module, "save_completed_workout",
                          lambda cw: save_completed_workout(cw, db_path=TEST_DB_PATH))
+    monkeypatch.setattr(routes_module, "generate_program_for_user",
+                         lambda profile: generate_program_for_user(profile, db_path=TEST_DB_PATH))
 
     yield TEST_DB_PATH
 
@@ -169,3 +172,37 @@ def test_post_completed_workout_rejects_invalid_completed_at(client, completed_a
     payload["completed_at"] = completed_at
     assert client.post("/completed-workouts", json=payload).status_code == 422
     assert load_full_history(db_path=TEST_DB_PATH) == []
+
+
+PROFILE_PAYLOAD = {
+    "goal": "strength", "experience": "advanced", "days_per_week": 5, "max_workout_minutes": 60,
+    "available_equipment": ["barbell", "dumbbell", "bench", "squat_rack", "cable", "pullup_bar", "smith_machine",
+                            "low_cable_row_machine", "lat_pulldown_machine", "leg_press_machine",
+                            "leg_extension_machine", "leg_curl_machine", "calf_raise_machine", "pec_deck_machine",
+                            "bodyweight"],
+    "excluded_exercise_ids": [], "avoided_exercise_ids": [], "preferred_exercise_ids": ["barbell_bench_press"],
+}
+
+
+def test_workout_program_uses_posted_history(client):
+    assert client.post("/completed-workouts", json=VALID_PAYLOAD).status_code == 200
+
+    response = client.post("/workout-program", json=PROFILE_PAYLOAD)
+    assert response.status_code == 200
+
+    workouts = response.json()["workouts"]
+    assert [w["workout_type"] for w in workouts] == [
+        "upper_strength", "lower_strength", "push_hypertrophy", "pull_hypertrophy", "legs_hypertrophy"]
+    bench = next(e for e in workouts[0]["exercises"] if e["exercise"]["id"] == "barbell_bench_press")
+    # VALID_PAYLOAD logged only 2 of 4 prescribed sets at 185, so the weight is held rather than progressed
+    assert bench["recommended_weight"] == 185.0
+
+
+@pytest.mark.parametrize("overrides", [
+    {"days_per_week": 3},                              # no template for 3 days
+    {"available_equipment": ["bodyweight"]},           # slots can't be filled
+    {"preferred_exercise_ids": ["not_a_real_exercise"]},
+])
+def test_workout_program_rejects_unusable_profile(client, overrides):
+    response = client.post("/workout-program", json={**PROFILE_PAYLOAD, **overrides})
+    assert response.status_code == 422
