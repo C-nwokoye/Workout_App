@@ -1,7 +1,9 @@
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from datetime import datetime, timedelta, timezone
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.models import (
     CompletedExercise, CompletedSet, CompletedWorkout, Equipment, ExerciseType, ExperienceLevel, MovementPattern,
     MuscleGroup, SuitabilityLevel, TrainingGoal, UserProfile, Workout, WorkoutExercise, WorkoutType,
+    to_utc_iso,
 )
 from app.exercises import EXERCISES
 
@@ -99,16 +101,35 @@ class CompletedWorkoutSchema(BaseModel):
     completed_exercises: list[CompletedExerciseSchema]
     completed_at: str
 
+# how far ahead of the server's clock a client timestamp may be, to tolerate small clock differences
+ALLOWED_CLOCK_SKEW = timedelta(minutes=5)
+
 class CompletedWorkoutInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     workout: WorkoutInputSchema
     completed_exercises: list[CompletedExerciseInputSchema] = Field(min_length=1)
+    # when the workout was performed; optional so live logging can let the server stamp it
+    completed_at: datetime | None = None
+
+    @field_validator("completed_at")
+    @classmethod
+    def check_completed_at(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return value
+        if value.tzinfo is None:
+            raise ValueError("completed_at must include a timezone offset, e.g. 2026-10-05T18:30:00-04:00")
+        if value > datetime.now(timezone.utc) + ALLOWED_CLOCK_SKEW:
+            raise ValueError("completed_at cannot be in the future")
+        return value
 
 def completed_workout_to_domain(schema: CompletedWorkoutInputSchema) -> CompletedWorkout:
-    return CompletedWorkout(
+    completed_workout = CompletedWorkout(
         workout=workout_to_domain(schema.workout),
         completed_exercises=[completed_exercise_to_domain(ce) for ce in schema.completed_exercises],
     )
+    if schema.completed_at is not None: # otherwise keep the dataclass default of now
+        completed_workout.completed_at = to_utc_iso(schema.completed_at)
+    return completed_workout
 
 class UserProfileInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)

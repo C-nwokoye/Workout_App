@@ -137,3 +137,35 @@ def test_post_completed_workout_rejects_empty_lists(client):
     for payload in (no_sets, no_exercises, no_prescribed):
         assert client.post("/completed-workouts", json=payload).status_code == 422
     assert load_full_history(db_path=TEST_DB_PATH) == []
+
+
+def test_post_completed_workout_uses_client_completed_at_normalized_to_utc(client):
+    payload = copy.deepcopy(VALID_PAYLOAD)
+    payload["completed_at"] = "2026-03-01T18:30:00-05:00"
+    assert client.post("/completed-workouts", json=payload).status_code == 200
+
+    history = load_full_history(db_path=TEST_DB_PATH)
+    assert history[0].completed_at == "2026-03-01T23:30:00.000000+00:00"
+
+
+def test_post_completed_workout_defaults_completed_at_to_server_time(client):
+    from datetime import datetime, timezone
+
+    before = datetime.now(timezone.utc)
+    assert client.post("/completed-workouts", json=VALID_PAYLOAD).status_code == 200
+    after = datetime.now(timezone.utc)
+
+    completed_at = datetime.fromisoformat(load_full_history(db_path=TEST_DB_PATH)[0].completed_at)
+    assert before <= completed_at <= after
+
+
+@pytest.mark.parametrize("completed_at", [
+    "2026-03-01T18:30:00",          # no timezone offset
+    "2999-01-01T00:00:00+00:00",    # in the future
+    "not a date",
+])
+def test_post_completed_workout_rejects_invalid_completed_at(client, completed_at):
+    payload = copy.deepcopy(VALID_PAYLOAD)
+    payload["completed_at"] = completed_at
+    assert client.post("/completed-workouts", json=payload).status_code == 422
+    assert load_full_history(db_path=TEST_DB_PATH) == []

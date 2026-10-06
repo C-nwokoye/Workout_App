@@ -94,8 +94,31 @@ def test_initialize_adds_sets_column_to_old_database(test_db_path):
     initialize_full_schema(test_db_path)
 
     # old row has no stored sets, so it falls back to the number performed
-    loaded_exercise = load_full_history(db_path=test_db_path)[0].completed_exercises[0]
-    assert loaded_exercise.workout_exercise.sets == 1
+    loaded_workout = load_full_history(db_path=test_db_path)[0]
+    assert loaded_workout.completed_exercises[0].workout_exercise.sets == 1
+
+    # naive local timestamp converted to UTC, and created_at backfilled from it
+    from datetime import datetime
+    expected = datetime.fromisoformat("2026-01-01T00:00:00").astimezone().isoformat()
+    assert datetime.fromisoformat(loaded_workout.completed_at) == datetime.fromisoformat(expected)
+    assert loaded_workout.completed_at.endswith("+00:00")
+    conn = get_connection(test_db_path)
+    created_at = conn.execute("SELECT created_at FROM completed_workouts").fetchone()["created_at"]
+    conn.close()
+    assert created_at == loaded_workout.completed_at
+
+
+def test_save_records_created_at_separately_from_completed_at(initialized_db, sample_completed_workouts):
+    from app.database import get_connection
+
+    oldest = min(sample_completed_workouts, key=lambda cw: cw.completed_at)
+    save_completed_workout(oldest, db_path=initialized_db)
+
+    conn = get_connection(initialized_db)
+    row = conn.execute("SELECT completed_at, created_at FROM completed_workouts").fetchone()
+    conn.close()
+    assert row["completed_at"] == oldest.completed_at
+    assert row["created_at"] > row["completed_at"]  # saved now, performed days ago
 
 
 def test_exercise_without_sets_and_workout_without_exercises_round_trip(initialized_db):

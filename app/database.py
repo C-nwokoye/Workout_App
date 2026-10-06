@@ -1,6 +1,8 @@
 import sqlite3
+from datetime import datetime
 from app.models import (
     CompletedExercise, CompletedSet, CompletedWorkout, TrainingGoal, Workout, WorkoutExercise, WorkoutType,
+    to_utc_iso, utc_now_iso,
 )
 from app.exercises import EXERCISES
 from itertools import groupby
@@ -21,7 +23,8 @@ def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
         CREATE TABLE IF NOT EXISTS completed_workouts (
         id INTEGER PRIMARY KEY,
         workout_type TEXT NOT NULL,
-        completed_at TEXT NOT NULL
+        completed_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
         )
         """)
         cur.execute("""
@@ -51,11 +54,28 @@ def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
         columns = {row["name"] for row in cur.execute("PRAGMA table_info(completed_exercises)")}
         if "sets" not in columns:
             cur.execute("ALTER TABLE completed_exercises ADD COLUMN sets INTEGER")
+        _migrate_timestamps(cur)
     conn.close()
 
-def _insert_completed_workout(conn: sqlite3.Connection, workout_type: WorkoutType, completed_at: str) -> int:
+def _migrate_timestamps(cur: sqlite3.Cursor) -> None:
+    # completed_at is when the workout was performed (may be client supplied);
+    # created_at is when the server saved it. older databases only have completed_at
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(completed_workouts)")}
+    if "created_at" not in columns:
+        cur.execute("ALTER TABLE completed_workouts ADD COLUMN created_at TEXT")
+        cur.execute("UPDATE completed_workouts SET created_at = completed_at")
+
+    # older rows were stamped with naive local time; convert them to the UTC format so ordering stays correct
+    # (a naive datetime's astimezone() assumes this machine's local timezone, which is how they were created)
+    for row in cur.execute("SELECT id, completed_at, created_at FROM completed_workouts").fetchall():
+        completed_at, created_at = (datetime.fromisoformat(row["completed_at"]), datetime.fromisoformat(row["created_at"]))
+        if completed_at.tzinfo is None or created_at.tzinfo is None:
+            cur.execute("UPDATE completed_workouts SET completed_at = ?, created_at = ? WHERE id = ?",
+                        (to_utc_iso(completed_at), to_utc_iso(created_at), row["id"]))
+
+def _insert_completed_workout(conn: sqlite3.Connection, workout_type: str, completed_at: str, created_at: str) -> int:
     cur = conn.cursor()
-    cur.execute("INSERT INTO completed_workouts (workout_type, completed_at) VALUES (?, ?)", (workout_type, completed_at))
+    cur.execute("INSERT INTO completed_workouts (workout_type, completed_at, created_at) VALUES (?, ?, ?)", (workout_type, completed_at, created_at))
     return cur.lastrowid # contians the auto assigned id of the row we just added. only for INSERT
     
 
@@ -74,7 +94,7 @@ def _insert_completed_set(conn: sqlite3.Connection, completed_exercise_id: int, 
 def save_completed_workout(completed_workout: CompletedWorkout, db_path=DEFAULT_DB_PATH) -> int:
     conn = get_connection(db_path)
     with conn:
-        workout_id = _insert_completed_workout(conn, completed_workout.workout.workout_type.value, completed_workout.completed_at)
+        workout_id = _insert_completed_workout(conn, completed_workout.workout.workout_type.value, completed_workout.completed_at, utc_now_iso())
         for ce in completed_workout.completed_exercises:
             task = ce.workout_exercise
             exercise_id = _insert_completed_exercise(conn, workout_id, task.exercise.id, task.emphasis.value, task.sets, task.min_reps, task.max_reps, task.rest_seconds, task.recommended_weight)

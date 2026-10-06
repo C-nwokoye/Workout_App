@@ -5,10 +5,11 @@
 # at different dates with an increased weight — useful for testing
 # get_latest_completed_exercise() and should_increase_weight() once wired up.
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.models import (
     CompletedExercise, CompletedSet, CompletedWorkout, TrainingGoal, Workout, WorkoutExercise, WorkoutType,
+    to_utc_iso,
 )
 from app.exercises import (
     BARBELL_BENCH_PRESS, BARBELL_ROW, DUMBBELL_LATERAL_RAISE, INCLINE_DUMBBELL_BENCH_PRESS, OVERHEAD_PRESS,
@@ -16,7 +17,7 @@ from app.exercises import (
 
 
 def _days_ago(n: int) -> str:
-    return (datetime.now() - timedelta(days=n)).isoformat()
+    return to_utc_iso(datetime.now(timezone.utc) - timedelta(days=n))
 
 
 def build_sample_completed_workouts() -> list[CompletedWorkout]:

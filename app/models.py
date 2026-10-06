@@ -1,6 +1,13 @@
 from enum import Enum
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
+
+def to_utc_iso(moment: datetime) -> str:
+    # every stored timestamp uses this one format (UTC, fixed precision) so they sort correctly as text
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+def utc_now_iso() -> str:
+    return to_utc_iso(datetime.now(timezone.utc))
 
 class TrainingGoal(Enum):
     STRENGTH = "strength" 
@@ -171,7 +178,7 @@ class CompletedExercise:
 class CompletedWorkout:
     workout: Workout # workout is what was recommended for you to do
     completed_exercises: list[CompletedExercise] = field(default_factory=list)
-    completed_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    completed_at: str = field(default_factory=utc_now_iso) # when the workout was performed
     # iso 8601 format sorts correctly as text
 
 
