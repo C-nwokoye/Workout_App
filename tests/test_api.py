@@ -1,177 +1,17 @@
 # tests/test_api.py
-import copy
-import os
 import pytest
 from fastapi.testclient import TestClient
 
-from app.database import initialize_full_schema, load_full_history, save_completed_workout
-from app.models import WorkoutType
 import api.routes as routes_module
-from app.programs import generate_program_for_user
+from app.database import DEFAULT_USER_ID, load_full_history
 
-TEST_DB_PATH = "test_workout_history.db"
 
 @pytest.fixture
-def test_db(monkeypatch):
-    if os.path.exists(TEST_DB_PATH):
-        os.remove(TEST_DB_PATH)
-    initialize_full_schema(db_path=TEST_DB_PATH)
-
-    # redirect the route module's calls to the test database
-    monkeypatch.setattr(routes_module, "load_full_history",
-                         lambda: load_full_history(db_path=TEST_DB_PATH))
-    monkeypatch.setattr(routes_module, "save_completed_workout",
-                         lambda cw: save_completed_workout(cw, db_path=TEST_DB_PATH))
-    monkeypatch.setattr(routes_module, "generate_program_for_user",
-                         lambda profile: generate_program_for_user(profile, db_path=TEST_DB_PATH))
-
-    yield TEST_DB_PATH
-
-    if os.path.exists(TEST_DB_PATH):
-        os.remove(TEST_DB_PATH)
-
-@pytest.fixture
-def client(test_db):
-    return TestClient(routes_module.app)
-
-
-VALID_PAYLOAD = {
-    "workout": {
-        "workout_type": "upper_strength",
-        "exercises": [{
-            "exercise_id": "barbell_bench_press",
-            "emphasis": "strength",
-            "sets": 4, "min_reps": 4, "max_reps": 6, "rest_seconds": 180,
-            "recommended_weight": 185.0,
-        }],
-    },
-    "completed_exercises": [{
-        "workout_exercise": {
-            "exercise_id": "barbell_bench_press",
-            "emphasis": "strength",
-            "sets": 4, "min_reps": 4, "max_reps": 6, "rest_seconds": 180,
-            "recommended_weight": 185.0,
-        },
-        "completed_sets": [
-            {"reps": 6, "weight": 185.0},
-            {"reps": 6, "weight": 185.0},
-        ],
-    }],
-}
-
-
-def test_health(client):
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
-
-
-def test_workout_history_empty(client):
-    response = client.get("/workout-history")
-    assert response.status_code == 200
-    assert response.json() == []
-
-
-def test_post_completed_workout_persists(client):
-    response = client.post("/completed-workouts", json=VALID_PAYLOAD)
-    assert response.status_code == 200
-
-    history = load_full_history(db_path=TEST_DB_PATH)
-    assert len(history) == 1
-    assert history[0].workout.workout_type == WorkoutType.UPPER_STRENGTH
-    assert history[0].completed_exercises[0].completed_sets[0].reps == 6
-
-
-def test_post_completed_workout_malformed_body(client):
-    bad_payload = {"workout": {"workout_type": "upper_strength", "exercises": []}}
-    response = client.post("/completed-workouts", json=bad_payload)
-    assert response.status_code == 422  # missing completed_exercises entirely
-
-
-def test_post_completed_workout_unknown_exercise_id(client):
-    bad_payload = {
-        "workout": {"workout_type": "upper_strength", "exercises": [{
-            "exercise_id": "not_a_real_exercise",
-            "emphasis": "strength", "sets": 3, "min_reps": 8, "max_reps": 12,
-            "rest_seconds": 90, "recommended_weight": None,
-        }]},
-        "completed_exercises": VALID_PAYLOAD["completed_exercises"],
-    }
-    response = client.post("/completed-workouts", json=bad_payload)
-    assert response.status_code == 422
-    assert "Unknown exercise_id" in response.json()["detail"]
-
-
-def _payload_with(**workout_exercise_overrides):
-    # deep copy of VALID_PAYLOAD with fields of the completed exercise's workout_exercise replaced
-    payload = copy.deepcopy(VALID_PAYLOAD)
-    payload["completed_exercises"][0]["workout_exercise"].update(workout_exercise_overrides)
-    return payload
-
-
-@pytest.mark.parametrize("overrides", [
-    {"sets": 0},
-    {"sets": -3},
-    {"min_reps": 0},
-    {"min_reps": 10, "max_reps": 2},
-    {"rest_seconds": -1},
-    {"recommended_weight": -5.0},
-])
-def test_post_completed_workout_rejects_invalid_prescription(client, overrides):
-    response = client.post("/completed-workouts", json=_payload_with(**overrides))
-    assert response.status_code == 422
-    assert load_full_history(db_path=TEST_DB_PATH) == []
-
-
-def test_post_completed_workout_rejects_negative_set_values(client):
-    payload = copy.deepcopy(VALID_PAYLOAD)
-    payload["completed_exercises"][0]["completed_sets"][0] = {"reps": -1, "weight": -10.0}
-    assert client.post("/completed-workouts", json=payload).status_code == 422
-
-
-def test_post_completed_workout_rejects_empty_lists(client):
-    no_sets = copy.deepcopy(VALID_PAYLOAD)
-    no_sets["completed_exercises"][0]["completed_sets"] = []
-    no_exercises = copy.deepcopy(VALID_PAYLOAD)
-    no_exercises["completed_exercises"] = []
-    no_prescribed = copy.deepcopy(VALID_PAYLOAD)
-    no_prescribed["workout"]["exercises"] = []
-
-    for payload in (no_sets, no_exercises, no_prescribed):
-        assert client.post("/completed-workouts", json=payload).status_code == 422
-    assert load_full_history(db_path=TEST_DB_PATH) == []
-
-
-def test_post_completed_workout_uses_client_completed_at_normalized_to_utc(client):
-    payload = copy.deepcopy(VALID_PAYLOAD)
-    payload["completed_at"] = "2026-03-01T18:30:00-05:00"
-    assert client.post("/completed-workouts", json=payload).status_code == 200
-
-    history = load_full_history(db_path=TEST_DB_PATH)
-    assert history[0].completed_at == "2026-03-01T23:30:00.000000+00:00"
-
-
-def test_post_completed_workout_defaults_completed_at_to_server_time(client):
-    from datetime import datetime, timezone
-
-    before = datetime.now(timezone.utc)
-    assert client.post("/completed-workouts", json=VALID_PAYLOAD).status_code == 200
-    after = datetime.now(timezone.utc)
-
-    completed_at = datetime.fromisoformat(load_full_history(db_path=TEST_DB_PATH)[0].completed_at)
-    assert before <= completed_at <= after
-
-
-@pytest.mark.parametrize("completed_at", [
-    "2026-03-01T18:30:00",          # no timezone offset
-    "2999-01-01T00:00:00+00:00",    # in the future
-    "not a date",
-])
-def test_post_completed_workout_rejects_invalid_completed_at(client, completed_at):
-    payload = copy.deepcopy(VALID_PAYLOAD)
-    payload["completed_at"] = completed_at
-    assert client.post("/completed-workouts", json=payload).status_code == 422
-    assert load_full_history(db_path=TEST_DB_PATH) == []
+def client(test_db_path):
+    # test_db_path points WORKOUT_DB_PATH at a temporary file; using the client as a context manager
+    # runs the app's startup (lifespan), which creates the schema there just like a real server start
+    with TestClient(routes_module.app) as test_client:
+        yield test_client
 
 
 PROFILE_PAYLOAD = {
@@ -183,26 +23,183 @@ PROFILE_PAYLOAD = {
     "excluded_exercise_ids": [], "avoided_exercise_ids": [], "preferred_exercise_ids": ["barbell_bench_press"],
 }
 
+USER = f"/users/{DEFAULT_USER_ID}"
 
-def test_workout_program_uses_posted_history(client):
-    assert client.post("/completed-workouts", json=VALID_PAYLOAD).status_code == 200
 
-    response = client.post("/workout-program", json=PROFILE_PAYLOAD)
+@pytest.fixture
+def program(client):
+    assert client.put(f"{USER}/profile", json=PROFILE_PAYLOAD).status_code == 200
+    response = client.get(f"{USER}/program/current")
+    assert response.status_code == 200
+    return response.json()
+
+
+def _log_payload(day, completed_at=None):
+    # one set of 5 @ 100 for every prescribed exercise in the day
+    payload = {"exercises": [{"program_exercise_id": e["id"], "completed_sets": [{"reps": 5, "weight": 100.0}]}
+                             for e in day["exercises"]]}
+    if completed_at is not None:
+        payload["completed_at"] = completed_at
+    return payload
+
+
+def test_health(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+# --- catalog ---
+
+def test_exercises_lists_the_catalog(client):
+    exercises = client.get("/exercises").json()
+    assert "barbell_bench_press" in {e["id"] for e in exercises}
+    assert [e["name"] for e in exercises] == sorted(e["name"] for e in exercises)
+
+
+def test_options_lists_enum_values(client):
+    options = client.get("/options").json()
+    assert "strength_hypertrophy" in options["goals"]
+    assert options["experience_levels"] == ["beginner", "intermediate", "advanced"]
+    assert "barbell" in options["equipment"]
+
+
+# --- users and profiles ---
+
+def test_default_user_exists(client):
+    response = client.get(USER)
+    assert response.status_code == 200
+    assert response.json()["name"] == "default"
+
+
+def test_create_user(client):
+    response = client.post("/users", json={"name": "Sam"})
+    assert response.status_code == 201
+    user = response.json()
+    assert client.get(f"/users/{user['id']}").json() == user
+
+
+def test_unknown_user_is_404(client):
+    assert client.get("/users/999").status_code == 404
+    assert client.get("/users/999/profile").status_code == 404
+    assert client.put("/users/999/profile", json=PROFILE_PAYLOAD).status_code == 404
+    assert client.get("/users/999/program/current").status_code == 404
+    assert client.get("/users/999/history").status_code == 404
+
+
+def test_profile_save_and_read(client):
+    assert client.get(f"{USER}/profile").status_code == 404  # none saved yet
+
+    response = client.put(f"{USER}/profile", json=PROFILE_PAYLOAD)
     assert response.status_code == 200
 
-    workouts = response.json()["workouts"]
-    assert [w["workout_type"] for w in workouts] == [
-        "upper_strength", "lower_strength", "push_hypertrophy", "pull_hypertrophy", "legs_hypertrophy"]
-    bench = next(e for e in workouts[0]["exercises"] if e["exercise"]["id"] == "barbell_bench_press")
-    # VALID_PAYLOAD logged only 2 of 4 prescribed sets at 185, so the weight is held rather than progressed
-    assert bench["recommended_weight"] == 185.0
+    saved = client.get(f"{USER}/profile").json()
+    assert saved["goal"] == "strength"
+    assert set(saved["available_equipment"]) == set(PROFILE_PAYLOAD["available_equipment"])
+    assert saved["preferred_exercise_ids"] == ["barbell_bench_press"]
 
 
 @pytest.mark.parametrize("overrides", [
-    {"days_per_week": 3},                              # no template for 3 days
-    {"available_equipment": ["bodyweight"]},           # slots can't be filled
+    {"days_per_week": 0},
+    {"days_per_week": 8},
     {"preferred_exercise_ids": ["not_a_real_exercise"]},
+    {"available_equipment": ["teleporter"]},
 ])
-def test_workout_program_rejects_unusable_profile(client, overrides):
-    response = client.post("/workout-program", json={**PROFILE_PAYLOAD, **overrides})
+def test_profile_rejects_invalid_values(client, overrides):
+    assert client.put(f"{USER}/profile", json={**PROFILE_PAYLOAD, **overrides}).status_code == 422
+
+
+# --- programs ---
+
+def test_current_program_needs_a_profile(client):
+    response = client.get(f"{USER}/program/current")
+    assert response.status_code == 404
+    assert "no profile" in response.json()["detail"]
+
+
+def test_current_program_is_saved_and_stable(client, program):
+    assert [w["workout_type"] for w in program["workouts"]] == [
+        "upper_strength", "lower_strength", "push_hypertrophy", "pull_hypertrophy", "legs_hypertrophy"]
+    assert all(w["id"] is not None and w["completed"] is False for w in program["workouts"])
+    assert client.get(f"{USER}/program/current").json() == program  # same week, same program
+
+
+@pytest.mark.parametrize("overrides", [
+    {"days_per_week": 3},                      # no template for 3 days
+    {"available_equipment": ["bodyweight"]},   # slots can't be filled
+])
+def test_current_program_rejects_unusable_profile(client, overrides):
+    client.put(f"{USER}/profile", json={**PROFILE_PAYLOAD, **overrides})
+    assert client.get(f"{USER}/program/current").status_code == 422
+
+
+# --- logging ---
+
+def test_log_program_day(client, program):
+    day = program["workouts"][0]
+    response = client.post(f"{USER}/program/days/{day['id']}/log",
+                           json=_log_payload(day, completed_at="2026-03-01T18:30:00-05:00"))
+    assert response.status_code == 201
+
+    current = client.get(f"{USER}/program/current").json()
+    assert current["workouts"][0]["completed"] is True
+
+    history = client.get(f"{USER}/history").json()
+    assert len(history) == 1
+    assert history[0]["completed_at"] == "2026-03-01T23:30:00.000000+00:00"  # normalized to UTC
+    # the prescription in history came from the saved program, not the request
+    assert history[0]["completed_exercises"][0]["workout_exercise"]["sets"] == day["exercises"][0]["sets"]
+
+
+def test_log_defaults_completed_at_to_server_time(client, program):
+    from datetime import datetime, timezone
+
+    day = program["workouts"][0]
+    before = datetime.now(timezone.utc)
+    client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(day))
+    after = datetime.now(timezone.utc)
+
+    completed_at = datetime.fromisoformat(load_full_history(DEFAULT_USER_ID)[0].completed_at)
+    assert before <= completed_at <= after
+
+
+def test_log_same_day_twice_is_409(client, program):
+    day = program["workouts"][0]
+    assert client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(day)).status_code == 201
+    assert client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(day)).status_code == 409
+
+
+def test_log_unknown_day_is_404(client, program):
+    day = program["workouts"][0]
+    assert client.post(f"{USER}/program/days/99999/log", json=_log_payload(day)).status_code == 404
+
+
+def test_log_exercise_from_another_day_is_422(client, program):
+    day, other_day = program["workouts"][0], program["workouts"][1]
+    response = client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(other_day))
     assert response.status_code == 422
+    assert load_full_history(DEFAULT_USER_ID) == []
+
+
+@pytest.mark.parametrize("make_payload", [
+    lambda day: {"exercises": []},                                                          # nothing logged
+    lambda day: {"exercises": [{"program_exercise_id": day["exercises"][0]["id"], "completed_sets": []}]},
+    lambda day: {"exercises": [{"program_exercise_id": day["exercises"][0]["id"],
+                                "completed_sets": [{"reps": -1, "weight": 100.0}]}]},
+    lambda day: {"exercises": [{"program_exercise_id": day["exercises"][0]["id"],
+                                "completed_sets": [{"reps": 5, "weight": -10.0}]}]},
+    lambda day: {**_log_payload(day), "exercises": _log_payload(day)["exercises"] * 2},     # duplicate ids
+    lambda day: _log_payload(day, completed_at="2026-03-01T18:30:00"),                      # no timezone
+    lambda day: _log_payload(day, completed_at="2999-01-01T00:00:00+00:00"),                # in the future
+    lambda day: _log_payload(day, completed_at="not a date"),
+])
+def test_log_rejects_invalid_payload(client, program, make_payload):
+    day = program["workouts"][0]
+    assert client.post(f"{USER}/program/days/{day['id']}/log", json=make_payload(day)).status_code == 422
+    assert load_full_history(DEFAULT_USER_ID) == []
+
+
+def test_history_starts_empty(client):
+    response = client.get(f"{USER}/history")
+    assert response.status_code == 200
+    assert response.json() == []

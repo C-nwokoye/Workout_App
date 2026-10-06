@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 from app.models import (
@@ -8,23 +9,109 @@ from app.exercises import EXERCISES
 from itertools import groupby
 
 DEFAULT_DB_PATH = "workout_history.db"
+DEFAULT_USER_ID = 1 # seeded so the app works before accounts/login exist
 
-def get_connection(db_path=DEFAULT_DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+def get_db_path() -> str:
+    # read on every call (not at import) so tests and deployments can point at a different database
+    return os.environ.get("WORKOUT_DB_PATH", DEFAULT_DB_PATH)
+
+def get_connection(db_path: str | None = None) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path or get_db_path())
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON") # ensures that foreign keys reference a record that actually exists
     return conn
 
-def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
+def initialize_full_schema(db_path: str | None = None) -> None:
     conn = get_connection(db_path)
     with conn:
         cur = conn.cursor()
         cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+        )
+        """)
+        cur.execute("INSERT OR IGNORE INTO users (id, name, created_at) VALUES (?, ?, ?)",
+                    (DEFAULT_USER_ID, "default", utc_now_iso()))
+
+        # one profile per user; the set fields live in their own tables, one row per value
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_profiles (
+        user_id INTEGER PRIMARY KEY,
+        goal TEXT NOT NULL,
+        experience TEXT NOT NULL,
+        days_per_week INTEGER NOT NULL,
+        max_workout_minutes INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+        """)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_profile_equipment (
+        user_id INTEGER NOT NULL,
+        equipment TEXT NOT NULL,
+        PRIMARY KEY (user_id, equipment),
+        FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE
+        )
+        """)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_profile_exercises (
+        user_id INTEGER NOT NULL,
+        exercise_id TEXT NOT NULL,
+        preference TEXT NOT NULL CHECK (preference IN ('excluded', 'avoided', 'preferred')),
+        PRIMARY KEY (user_id, exercise_id, preference),
+        FOREIGN KEY (user_id) REFERENCES user_profiles(user_id) ON DELETE CASCADE
+        )
+        """)
+
+        # a saved weekly program: programs -> program_days -> program_exercises
+        # AUTOINCREMENT so ids of a deleted (regenerated) program are never reused for a different one
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS programs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        week_start TEXT NOT NULL,
+        week_end TEXT NOT NULL,
+        generated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+        """)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS program_days (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        program_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        workout_type TEXT NOT NULL,
+        FOREIGN KEY (program_id) REFERENCES programs(id) ON DELETE CASCADE
+        )
+        """)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS program_exercises (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        program_day_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        exercise_id TEXT NOT NULL,
+        emphasis TEXT NOT NULL,
+        sets INTEGER NOT NULL,
+        min_reps INTEGER NOT NULL,
+        max_reps INTEGER NOT NULL,
+        rest_seconds INTEGER NOT NULL,
+        recommended_weight REAL,
+        FOREIGN KEY (program_day_id) REFERENCES program_days(id) ON DELETE CASCADE
+        )
+        """)
+
+        cur.execute("""
         CREATE TABLE IF NOT EXISTS completed_workouts (
         id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        program_day_id INTEGER,
         workout_type TEXT NOT NULL,
         completed_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (program_day_id) REFERENCES program_days(id)
         )
         """)
         cur.execute("""
@@ -50,19 +137,33 @@ def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
         FOREIGN KEY (completed_exercise_id) REFERENCES completed_exercises(id)
         )
         """)
-        # databases created before the sets column existed need it added; old rows are left NULL
-        columns = {row["name"] for row in cur.execute("PRAGMA table_info(completed_exercises)")}
-        if "sets" not in columns:
-            cur.execute("ALTER TABLE completed_exercises ADD COLUMN sets INTEGER")
-        _migrate_timestamps(cur)
+        _migrate_older_databases(cur)
+        # a program day can be logged at most once (NULLs, i.e. workouts not tied to a program, don't clash)
+        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS completed_workouts_program_day ON completed_workouts(program_day_id)")
     conn.close()
 
-def _migrate_timestamps(cur: sqlite3.Cursor) -> None:
+def _add_column_if_missing(cur: sqlite3.Cursor, table: str, column: str, definition: str) -> bool:
+    columns = {row["name"] for row in cur.execute(f"PRAGMA table_info({table})")}
+    if column in columns:
+        return False
+    cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    return True
+
+def _migrate_older_databases(cur: sqlite3.Cursor) -> None:
+    # CREATE TABLE IF NOT EXISTS leaves existing tables alone, so columns added later are patched in here.
+    # SQLite can't add NOT NULL columns without a default, so these are nullable and backfilled instead
+
+    # old rows are left NULL; loading falls back to the number of sets performed
+    _add_column_if_missing(cur, "completed_exercises", "sets", "INTEGER")
+
+    # history from before users existed belongs to the default user
+    if _add_column_if_missing(cur, "completed_workouts", "user_id", "INTEGER REFERENCES users(id)"):
+        cur.execute("UPDATE completed_workouts SET user_id = ?", (DEFAULT_USER_ID,))
+    _add_column_if_missing(cur, "completed_workouts", "program_day_id", "INTEGER REFERENCES program_days(id)")
+
     # completed_at is when the workout was performed (may be client supplied);
     # created_at is when the server saved it. older databases only have completed_at
-    columns = {row["name"] for row in cur.execute("PRAGMA table_info(completed_workouts)")}
-    if "created_at" not in columns:
-        cur.execute("ALTER TABLE completed_workouts ADD COLUMN created_at TEXT")
+    if _add_column_if_missing(cur, "completed_workouts", "created_at", "TEXT"):
         cur.execute("UPDATE completed_workouts SET created_at = completed_at")
 
     # older rows were stamped with naive local time; convert them to the UTC format so ordering stays correct
@@ -73,9 +174,10 @@ def _migrate_timestamps(cur: sqlite3.Cursor) -> None:
             cur.execute("UPDATE completed_workouts SET completed_at = ?, created_at = ? WHERE id = ?",
                         (to_utc_iso(completed_at), to_utc_iso(created_at), row["id"]))
 
-def _insert_completed_workout(conn: sqlite3.Connection, workout_type: str, completed_at: str, created_at: str) -> int:
+def _insert_completed_workout(conn: sqlite3.Connection, user_id: int, program_day_id: int | None, workout_type: str, completed_at: str, created_at: str) -> int:
     cur = conn.cursor()
-    cur.execute("INSERT INTO completed_workouts (workout_type, completed_at, created_at) VALUES (?, ?, ?)", (workout_type, completed_at, created_at))
+    cur.execute("INSERT INTO completed_workouts (user_id, program_day_id, workout_type, completed_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, program_day_id, workout_type, completed_at, created_at))
     return cur.lastrowid # contians the auto assigned id of the row we just added. only for INSERT
     
 
@@ -91,10 +193,11 @@ def _insert_completed_set(conn: sqlite3.Connection, completed_exercise_id: int, 
     cur.execute("INSERT INTO completed_sets (completed_exercise_id, reps, weight) VALUES (?, ?, ?)", (completed_exercise_id, reps, weight))
     return cur.lastrowid
 
-def save_completed_workout(completed_workout: CompletedWorkout, db_path=DEFAULT_DB_PATH) -> int:
+# program_day_id links the log to the program day it was prescribed by, if any
+def save_completed_workout(completed_workout: CompletedWorkout, user_id: int, program_day_id: int | None = None, db_path: str | None = None) -> int:
     conn = get_connection(db_path)
     with conn:
-        workout_id = _insert_completed_workout(conn, completed_workout.workout.workout_type.value, completed_workout.completed_at, utc_now_iso())
+        workout_id = _insert_completed_workout(conn, user_id, program_day_id, completed_workout.workout.workout_type.value, completed_workout.completed_at, utc_now_iso())
         for ce in completed_workout.completed_exercises:
             task = ce.workout_exercise
             exercise_id = _insert_completed_exercise(conn, workout_id, task.exercise.id, task.emphasis.value, task.sets, task.min_reps, task.max_reps, task.rest_seconds, task.recommended_weight)
@@ -182,13 +285,13 @@ def _reconstruct_completed_workout(rows):
     )
 
 
-def load_full_history(db_path=DEFAULT_DB_PATH) -> list[CompletedWorkout]:
+def load_full_history(user_id: int, db_path: str | None = None) -> list[CompletedWorkout]:
     conn = get_connection(db_path)
     workout_history = []
     with conn:
         cur = conn.cursor()
         # oldest first: the generator walks the history in reverse to find the most recent instance of an exercise
-        cur.execute("SELECT id FROM completed_workouts ORDER BY completed_at, id")
+        cur.execute("SELECT id FROM completed_workouts WHERE user_id = ? ORDER BY completed_at, id", (user_id,))
         cw_ids = [item["id"] for item in cur.fetchall()]
         for cw_id in cw_ids:
             rows = _load_workout(conn, cw_id) # loads a single completed_workout object

@@ -1,5 +1,4 @@
 # fixtures to be used in our test file. automatically imported
-import os
 import pytest
 
 from app.database import get_connection, initialize_full_schema
@@ -7,11 +6,13 @@ from app.models import UserProfile, TrainingGoal, ExperienceLevel, Equipment
 from sample_data import build_sample_completed_workouts
 
 @pytest.fixture
-def test_db_path():
-    path = "test_workout_app.db"
-    yield path                    # <- test runs here, using this path
-    if os.path.exists(path):
-        os.remove(path)            # <- cleanup, runs even if the test fails/raises
+def test_db_path(tmp_path, monkeypatch):
+    # tmp_path is a fresh temporary directory per test that pytest cleans up itself.
+    # setting WORKOUT_DB_PATH points every database call that isn't given an explicit path at this file,
+    # so code under test (including API routes) never touches the real workout_history.db
+    path = str(tmp_path / "test_workout_app.db")
+    monkeypatch.setenv("WORKOUT_DB_PATH", path)
+    return path
 
 
 @pytest.fixture

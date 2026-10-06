@@ -149,6 +149,7 @@ class WorkoutExercise:
     max_reps: int
     rest_seconds: int
     recommended_weight: float | None = None
+    id: int | None = None # set once the exercise is saved as part of a program
 
     def __str__(self):
         return f"{self.exercise.name} \n{self.sets} x {self.min_reps} - {self.max_reps} \nRecommended weight: {self.recommended_weight} \nRest: {self.rest_seconds} seconds"
@@ -158,10 +159,23 @@ class Workout:
     workout_type: WorkoutType
     exercises: list[WorkoutExercise] = field(default_factory=list)
     # holds the exercises and prescriptions for a given workout
+    id: int | None = None # set once the workout is saved as a day of a program
+    completed: bool = False # whether this program day has been logged
 
 @dataclass
 class WorkoutProgram:
     workouts: list[Workout] = field(default_factory=list)
+    # the remaining fields are set once the program is saved; a program covers week_start up to (not including) week_end
+    id: int | None = None
+    week_start: str | None = None
+    week_end: str | None = None
+    generated_at: str | None = None
+
+@dataclass
+class User:
+    id: int
+    name: str
+    created_at: str
 
 @dataclass
 class CompletedSet:
