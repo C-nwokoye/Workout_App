@@ -62,6 +62,7 @@ def _insert_completed_exercise(conn: sqlite3.Connection, completed_workout_id: i
 def _insert_completed_set(conn: sqlite3.Connection, completed_exercise_id: int, reps: int, weight: float) -> int:
     cur = conn.cursor()
     cur.execute("INSERT INTO completed_sets (completed_exercise_id, reps, weight) VALUES (?, ?, ?)", (completed_exercise_id, reps, weight))
+    return cur.lastrowid
 
 def save_completed_workout(completed_workout: CompletedWorkout, db_path=DEFAULT_DB_PATH) -> int:
     conn = get_connection(db_path)

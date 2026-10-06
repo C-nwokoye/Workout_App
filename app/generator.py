@@ -113,17 +113,22 @@ def generate_workout(profile: UserProfile, template, exercises_used_this_week_id
     return full_workout, exercises_used_this_week_ids
 
 # weekly_template is a list of tuples 
-def generate_workout_program(profile: UserProfile, weekly_template, workout_history: list[CompletedWorkout]) -> list[list[WorkoutExercise]]:
+def generate_workout_program(profile: UserProfile, weekly_template, workout_history: list[CompletedWorkout]) -> WorkoutProgram:
 
     exercises_used_this_week_ids = set()
 
     program = []
 
-    for template in weekly_template: 
+    for template in weekly_template:
         day, exercises_used_this_week_ids = generate_workout(profile, template[1], exercises_used_this_week_ids, workout_history)
-        program.append(day) 
+        program.append(Workout(
+            workout_type=template[0],
+            exercises=day
+        ))
+
+    return WorkoutProgram(workouts=program)
+
+     
 
     # workout_history list will be updated with completed workouts before this function is called again.
     
-    return program
-

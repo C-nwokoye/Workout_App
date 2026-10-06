@@ -19,6 +19,8 @@ def get_workout_history():
 # after all model_validate calls run FastAPI serializes result and sends it to http as JSON
 
 @app.post("/completed-workouts")
+# payload: someSchema tells FastAPI to read the incoming HTTP request body as JSON and run it through that
+# schemas validation function befroe runnning the actual method
 def create_completed_workout(payload: CompletedWorkoutInputSchema):
     try:
         completed_workout = completed_workout_to_domain(payload)
@@ -26,3 +28,11 @@ def create_completed_workout(payload: CompletedWorkoutInputSchema):
         raise HTTPException(status_code=422, detail=str(e))
     workout_id = save_completed_workout(completed_workout)
     return {"id": workout_id, "status": "saved"}
+
+@app.post("/user-profile")
+def get_user_profile(payload: UserProfileInputSchema) -> UserProfile:
+    try:
+        user_profile = user_profile_to_domain(payload)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return user_profile

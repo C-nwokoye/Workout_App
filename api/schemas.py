@@ -99,4 +99,36 @@ def completed_workout_to_domain(schema: CompletedWorkoutInputSchema) -> Complete
         completed_exercises=[completed_exercise_to_domain(ce) for ce in schema.completed_exercises],
     )
 
+class UserProfileInputSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    goal: TrainingGoal
+    experience: ExperienceLevel
+    days_per_week: int
+    max_workout_minutes: int
+    available_equipment: set[Equipment]
+    excluded_exercise_ids: set[str]
+    avoided_exercise_ids: set[str]
+    preferred_exercise_ids: set[str]
+
+def user_profile_to_domain(schema: UserProfileInputSchema) -> UserProfile:
+    invalid_ids = set()
+    for id in (schema.excluded_exercise_ids | schema.avoided_exercise_ids | schema.preferred_exercise_ids):
+        if id not in EXERCISES: invalid_ids.add(id)
+    if invalid_ids:
+        raise ValueError(f"Unknown exercise_ids: {list(invalid_ids)}")
+ 
+    return UserProfile(
+        goal = schema.goal,
+        experience=schema.experience,
+        days_per_week=schema.days_per_week,
+        max_workout_minutes=schema.max_workout_minutes,
+        available_equipment=schema.available_equipment,
+        excluded_exercise_ids=schema.excluded_exercise_ids,
+        avoided_exercise_ids=schema.avoided_exercise_ids,
+        preferred_exercise_ids=schema.preferred_exercise_ids
+    )
+
+class WorkoutProgramSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    workout: list[WorkoutSchema]
 
