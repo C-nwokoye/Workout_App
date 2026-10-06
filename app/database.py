@@ -28,6 +28,7 @@ def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
         completed_workout_id INTEGER NOT NULL,
         exercise_id TEXT NOT NULL,
         emphasis TEXT NOT NULL,
+        sets INTEGER NOT NULL,
         min_reps INTEGER NOT NULL,
         max_reps INTEGER NOT NULL,
         rest_seconds INTEGER NOT NULL,
@@ -44,6 +45,10 @@ def initialize_full_schema(db_path=DEFAULT_DB_PATH) -> None:
         FOREIGN KEY (completed_exercise_id) REFERENCES completed_exercises(id)
         )
         """)
+        # databases created before the sets column existed need it added; old rows are left NULL
+        columns = {row["name"] for row in cur.execute("PRAGMA table_info(completed_exercises)")}
+        if "sets" not in columns:
+            cur.execute("ALTER TABLE completed_exercises ADD COLUMN sets INTEGER")
     conn.close()
 
 def _insert_completed_workout(conn: sqlite3.Connection, workout_type: WorkoutType, completed_at: str) -> int:
@@ -52,11 +57,11 @@ def _insert_completed_workout(conn: sqlite3.Connection, workout_type: WorkoutTyp
     return cur.lastrowid # contians the auto assigned id of the row we just added. only for INSERT
     
 
-def _insert_completed_exercise(conn: sqlite3.Connection, completed_workout_id: int, exercise_id: str, emphasis: str, min_reps: int, max_reps: int, rest_seconds: int, recommended_weight: float | None) -> int:
+def _insert_completed_exercise(conn: sqlite3.Connection, completed_workout_id: int, exercise_id: str, emphasis: str, sets: int, min_reps: int, max_reps: int, rest_seconds: int, recommended_weight: float | None) -> int:
     # want to keep the function "dumb" such that it only needs values and does not need to know the structure of our python objects
     cur = conn.cursor()
-    cur.execute("INSERT INTO completed_exercises (completed_workout_id, exercise_id, emphasis, min_reps, max_reps, rest_seconds, recommended_weight) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (completed_workout_id, exercise_id, emphasis, min_reps, max_reps, rest_seconds, recommended_weight))
+    cur.execute("INSERT INTO completed_exercises (completed_workout_id, exercise_id, emphasis, sets, min_reps, max_reps, rest_seconds, recommended_weight) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (completed_workout_id, exercise_id, emphasis, sets, min_reps, max_reps, rest_seconds, recommended_weight))
     return cur.lastrowid
 
 def _insert_completed_set(conn: sqlite3.Connection, completed_exercise_id: int, reps: int, weight: float) -> int:
@@ -70,7 +75,7 @@ def save_completed_workout(completed_workout: CompletedWorkout, db_path=DEFAULT_
         workout_id = _insert_completed_workout(conn, completed_workout.workout.workout_type.value, completed_workout.completed_at)
         for ce in completed_workout.completed_exercises:
             task = ce.workout_exercise
-            exercise_id = _insert_completed_exercise(conn, workout_id, task.exercise.id, task.emphasis.value, task.min_reps, task.max_reps, task.rest_seconds, task.recommended_weight)
+            exercise_id = _insert_completed_exercise(conn, workout_id, task.exercise.id, task.emphasis.value, task.sets, task.min_reps, task.max_reps, task.rest_seconds, task.recommended_weight)
             for cs in ce.completed_sets:
                 _insert_completed_set(conn, exercise_id, cs.reps, cs.weight)
     conn.close()
@@ -86,6 +91,7 @@ def _load_workout(conn, workout_id):
     completed_exercises.id AS exercise_row_id,
     completed_exercises.exercise_id,
     completed_exercises.emphasis,
+    completed_exercises.sets,
     completed_exercises.min_reps,
     completed_exercises.max_reps,
     completed_exercises.rest_seconds,
@@ -117,7 +123,8 @@ def _reconstruct_completed_workout(rows):
         workout_exercise = WorkoutExercise(
             exercise=EXERCISES[first_row_in_group["exercise_id"]],
             emphasis=TrainingGoal(first_row_in_group["emphasis"]),
-            sets=len(group),
+            # rows saved before the sets column existed have NULL; fall back to the number of sets performed
+            sets=first_row_in_group["sets"] if first_row_in_group["sets"] is not None else len(group),
             min_reps=first_row_in_group["min_reps"],
             max_reps=first_row_in_group["max_reps"],
             rest_seconds=first_row_in_group["rest_seconds"],
@@ -153,8 +160,9 @@ def load_full_history(db_path=DEFAULT_DB_PATH) -> list[CompletedWorkout]:
     workout_history = []
     with conn:
         cur = conn.cursor()
-        cur.execute("SELECT id FROM completed_workouts")
-        cw_ids = {item["id"] for item in cur.fetchall()} # gives us a set of all the workout ids
+        # oldest first: the generator walks the history in reverse to find the most recent instance of an exercise
+        cur.execute("SELECT id FROM completed_workouts ORDER BY completed_at, id")
+        cw_ids = [item["id"] for item in cur.fetchall()]
         for cw_id in cw_ids:
             rows = _load_workout(conn, cw_id) # loads a single completed_workout object
             cw = _reconstruct_completed_workout(rows)

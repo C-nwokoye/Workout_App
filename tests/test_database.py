@@ -45,3 +45,54 @@ def test_emphasis_enum_round_trips_correctly(initialized_db, sample_completed_wo
     emphasis = loaded[0].completed_exercises[0].workout_exercise.emphasis
     assert isinstance(emphasis, TrainingGoal)
     assert emphasis == TrainingGoal.STRENGTH
+
+def test_history_is_loaded_oldest_first(initialized_db, sample_completed_workouts):
+    # save out of chronological order; load_full_history should still return oldest -> newest
+    for cw in sorted(sample_completed_workouts, key=lambda cw: cw.completed_at, reverse=True):
+        save_completed_workout(cw, db_path=initialized_db)
+
+    loaded = load_full_history(db_path=initialized_db)
+
+    completed_ats = [cw.completed_at for cw in loaded]
+    assert completed_ats == sorted(completed_ats)
+
+
+def test_prescribed_sets_round_trip_when_fewer_sets_performed(initialized_db):
+    from app.models import (WorkoutExercise, Workout, CompletedExercise, CompletedSet,
+                            CompletedWorkout, TrainingGoal, WorkoutType)
+    from app.exercises import BARBELL_BENCH_PRESS
+
+    we = WorkoutExercise(exercise=BARBELL_BENCH_PRESS, emphasis=TrainingGoal.STRENGTH,
+                         sets=4, min_reps=4, max_reps=6, rest_seconds=180, recommended_weight=185.0)
+    # prescribed 4 sets, only performed 2
+    ce = CompletedExercise(workout_exercise=we,
+                           completed_sets=[CompletedSet(reps=6, weight=185.0), CompletedSet(reps=6, weight=185.0)])
+    save_completed_workout(CompletedWorkout(workout=Workout(WorkoutType.UPPER_STRENGTH, [we]), completed_exercises=[ce]),
+                           db_path=initialized_db)
+
+    loaded_exercise = load_full_history(db_path=initialized_db)[0].completed_exercises[0]
+    assert loaded_exercise.workout_exercise.sets == 4
+    assert len(loaded_exercise.completed_sets) == 2
+
+
+def test_initialize_adds_sets_column_to_old_database(test_db_path):
+    from app.database import get_connection, initialize_full_schema
+
+    # simulate a database created before the sets column existed
+    conn = get_connection(test_db_path)
+    with conn:
+        conn.execute("CREATE TABLE completed_workouts (id INTEGER PRIMARY KEY, workout_type TEXT NOT NULL, completed_at TEXT NOT NULL)")
+        conn.execute("""CREATE TABLE completed_exercises (id INTEGER PRIMARY KEY, completed_workout_id INTEGER NOT NULL,
+                        exercise_id TEXT NOT NULL, emphasis TEXT NOT NULL, min_reps INTEGER NOT NULL, max_reps INTEGER NOT NULL,
+                        rest_seconds INTEGER NOT NULL, recommended_weight REAL)""")
+        conn.execute("CREATE TABLE completed_sets (id INTEGER PRIMARY KEY, completed_exercise_id INTEGER NOT NULL, reps INTEGER NOT NULL, weight REAL NOT NULL)")
+        conn.execute("INSERT INTO completed_workouts VALUES (1, 'upper_strength', '2026-01-01T00:00:00')")
+        conn.execute("INSERT INTO completed_exercises VALUES (1, 1, 'barbell_bench_press', 'strength', 4, 6, 180, 185.0)")
+        conn.execute("INSERT INTO completed_sets VALUES (1, 1, 6, 185.0)")
+    conn.close()
+
+    initialize_full_schema(test_db_path)
+
+    # old row has no stored sets, so it falls back to the number performed
+    loaded_exercise = load_full_history(db_path=test_db_path)[0].completed_exercises[0]
+    assert loaded_exercise.workout_exercise.sets == 1

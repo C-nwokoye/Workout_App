@@ -1,8 +1,15 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
-from app.database import load_full_history, save_completed_workout
+from app.database import initialize_full_schema, load_full_history, save_completed_workout
 from api.schemas import *
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # runs once when the server starts: creates the tables if missing and migrates older databases
+    initialize_full_schema()
+    yield
+
+app = FastAPI(lifespan=lifespan)
 
 @app.get("/health") # decorator
 # when there is a GET request at /health endpoint, call this function and return the result
