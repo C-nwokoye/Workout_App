@@ -1,7 +1,11 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from app.database import initialize_full_schema, load_full_history, save_completed_workout
-from api.schemas import *
+from app.models import UserProfile
+from api.schemas import (
+    CompletedWorkoutInputSchema, CompletedWorkoutSchema, UserProfileInputSchema,
+    completed_workout_to_domain, user_profile_to_domain,
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

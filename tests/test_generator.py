@@ -1,6 +1,9 @@
 # tests/test_generator.py
 import pytest
-from app.models import *
+from app.models import (
+    CompletedExercise, CompletedSet, CompletedWorkout, Equipment, Exercise, ExerciseType, ExperienceLevel,
+    MovementPattern, MuscleGroup, SuitabilityLevel, TrainingGoal, UserProfile, Workout, WorkoutExercise, WorkoutSlot,
+)
 import app.generator as generator
 
 
@@ -50,16 +53,17 @@ def strength_chest_slot():
         sets=4, min_reps=4, max_reps=6, rest_seconds=180,
     )
 
-def test_suitability_checker_raises_for_unsupported_emphasis(fake_registry, strength_chest_slot):
-    unsupported_slot = WorkoutSlot(
+def test_suitability_checker_blended_emphasis_uses_weaker_suitability(fake_registry, strength_chest_slot):
+    blended_slot = WorkoutSlot(
         movement_pattern=strength_chest_slot.movement_pattern,
         exercise_type=strength_chest_slot.exercise_type,
         primary_muscles=strength_chest_slot.primary_muscles,
         training_emphasis=TrainingGoal.STRENGTH_HYPERTROPHY,
         sets=4, min_reps=4, max_reps=6, rest_seconds=180,
     )
-    with pytest.raises(ValueError):
-        generator.suitability_checker(unsupported_slot, "fake_bench")
+    # fake_incline is MEDIUM for strength, HIGH for hypertrophy
+    assert generator.suitability_checker(blended_slot, "fake_incline") == SuitabilityLevel.MEDIUM
+    assert generator.suitability_checker(blended_slot, "fake_bench") == SuitabilityLevel.HIGH
 
 def make_profile(**overrides):
     defaults = dict(
@@ -193,3 +197,27 @@ def test_dropping_below_recommended_weight_does_not_progress():
     history = [_workout_with(ce)]
     result = generator.get_next_recommended_weight("fake_bench", TrainingGoal.STRENGTH, history)
     assert result == 100.0  # unchanged, not progressed
+
+def test_next_recommended_weight_handles_exercise_logged_without_sets(fake_registry):
+    workout_exercise = WorkoutExercise(
+        exercise=FAKE_BENCH, emphasis=TrainingGoal.STRENGTH,
+        sets=4, min_reps=4, max_reps=6, rest_seconds=180, recommended_weight=135.0,
+    )
+    history = [CompletedWorkout(workout=Workout(workout_type=None, exercises=[workout_exercise]),
+                                completed_exercises=[CompletedExercise(workout_exercise=workout_exercise)])]
+    assert generator.get_next_recommended_weight("fake_bench", TrainingGoal.STRENGTH, history) == 135.0
+
+
+def test_zero_recommended_weight_is_not_treated_as_missing(fake_registry):
+    # e.g. a bodyweight exercise recommended at 0.0; the user added 10 lbs but missed the top of the rep range.
+    # a 0.0 recommendation is a real value, so it should be kept rather than falling into the
+    # "no recommendation yet" branch, which would return the lightest set (10.0)
+    workout_exercise = WorkoutExercise(
+        exercise=FAKE_BENCH, emphasis=TrainingGoal.STRENGTH,
+        sets=1, min_reps=4, max_reps=6, rest_seconds=180, recommended_weight=0.0,
+    )
+    completed = CompletedExercise(workout_exercise=workout_exercise,
+                                  completed_sets=[CompletedSet(reps=4, weight=10.0)])
+    history = [CompletedWorkout(workout=Workout(workout_type=None, exercises=[workout_exercise]),
+                                completed_exercises=[completed])]
+    assert generator.get_next_recommended_weight("fake_bench", TrainingGoal.STRENGTH, history) == 0.0

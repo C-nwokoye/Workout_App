@@ -1,7 +1,9 @@
 # will generate good exercises for user to do
-from app.models import *
-from app.exercises import *
-from app.templates import *
+from app.models import (
+    UserProfile, WorkoutSlot, TrainingGoal, SuitabilityLevel, WorkoutExercise, Workout, WorkoutProgram,
+    CompletedExercise, CompletedWorkout,
+)
+from app.exercises import EXERCISES
 
 def get_eligible_exercises(user: UserProfile) -> set[str]:
     eligible_exercise_ids = []
@@ -45,11 +47,15 @@ def select_exercise(user: UserProfile, candidate_ids: set[str], already_selected
     return choice[-1] # the id associated with the ranking
 
 # returns either the strength or hypertrophy suitability level depending upon what the slot requires
-def suitability_checker(slot: WorkoutSlot, exercise_id: str) -> int: 
+def suitability_checker(slot: WorkoutSlot, exercise_id: str) -> SuitabilityLevel:
+    exercise = EXERCISES[exercise_id]
     if slot.training_emphasis == TrainingGoal.STRENGTH:
-        return EXERCISES[exercise_id].strength_suitability
+        return exercise.strength_suitability
     elif slot.training_emphasis == TrainingGoal.HYPERTROPHY:
-        return EXERCISES[exercise_id].hypertrophy_suitability
+        return exercise.hypertrophy_suitability
+    elif slot.training_emphasis == TrainingGoal.STRENGTH_HYPERTROPHY:
+        # a blended slot needs an exercise that works for both goals, so it's only as suitable as its weaker side
+        return min(exercise.strength_suitability, exercise.hypertrophy_suitability, key=lambda level: level.value)
     else:
         raise ValueError(f"{slot.training_emphasis} is invalid, no suitibalility level to return")
 
@@ -63,7 +69,7 @@ def should_increase_weight(completed_exercise: CompletedExercise) -> bool:
     return True
 
 # returns a completedExercise object correspinding to the given exercise_id containing information about the most recent instance of the exercise
-def get_latest_completed_exercise(exercise_id: str, training_emphasis: TrainingGoal, workout_history: list[CompletedWorkout]) -> CompletedExercise:
+def get_latest_completed_exercise(exercise_id: str, training_emphasis: TrainingGoal, workout_history: list[CompletedWorkout]) -> CompletedExercise | None:
     for completed_workout in reversed(workout_history): # since completed workouts will be appended to the end of the list, more recent
         # workouts are at higher indices. the reversed() function allows us to visit more recent workouts first with O(1) time complexity
         for completed_exercise in completed_workout.completed_exercises: # exercises should not be repeated within any given day so order doesnt matter
@@ -80,7 +86,9 @@ def get_next_recommended_weight(exercise_id: str, training_emphasis: TrainingGoa
     if not completed_exercise: # will be none if the user has not done this exercise previously
         return None
     # here we can assume the user has completed the exercise at least once before
-    if not completed_exercise.workout_exercise.recommended_weight: # will be none if user has only done the exercise once
+    if not completed_exercise.completed_sets: # logged without any sets, so there is nothing to progress from
+        return completed_exercise.workout_exercise.recommended_weight
+    if completed_exercise.workout_exercise.recommended_weight is None: # will be none if user has only done the exercise once
         # want to return the minimum weight of the sets they did
         return min(completed_exercise.completed_sets).weight
     # here we can assume the user has completed the exercise at least twice and has a recommended weight
@@ -92,7 +100,7 @@ def get_next_recommended_weight(exercise_id: str, training_emphasis: TrainingGoa
 
  # will generate a workout for a single day
  # returns a list of WorkoutExercise objects as well as the exercises that have been selected that week   
-def generate_workout(profile: UserProfile, template, exercises_used_this_week_ids: set[str], workout_history: list[CompletedWorkout]) -> list[WorkoutExercise]:
+def generate_workout(profile: UserProfile, template: list[WorkoutSlot], exercises_used_this_week_ids: set[str], workout_history: list[CompletedWorkout]) -> tuple[list[WorkoutExercise], set[str]]:
 
     eligible_exercise_ids = get_eligible_exercises(profile)
 

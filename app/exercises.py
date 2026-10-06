@@ -1,6 +1,6 @@
 # holds all exercises the exercises generator will know about
 from enum import Enum
-from app.models import *
+from app.models import Exercise, Equipment, ExerciseType, MovementPattern, MuscleGroup, SuitabilityLevel
 
 BARBELL_BENCH_PRESS = Exercise(
     id="barbell_bench_press", 

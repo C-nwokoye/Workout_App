@@ -1,12 +1,16 @@
-from pydantic import BaseModel, ConfigDict
-from app.models import *
-from app.exercises import *
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.models import (
+    CompletedExercise, CompletedSet, CompletedWorkout, Equipment, ExerciseType, ExperienceLevel, MovementPattern,
+    MuscleGroup, SuitabilityLevel, TrainingGoal, UserProfile, Workout, WorkoutExercise, WorkoutType,
+)
+from app.exercises import EXERCISES
 
 class CompletedSetSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     # explicitly allows the schema to read from non-dict objects. 
-    reps: int
-    weight: float
+    # Field(...) constraints are checked during validation; a violation becomes a 422 response
+    reps: int = Field(ge=0) # 0 is allowed so a failed set can still be logged
+    weight: float = Field(ge=0)
 
 class ExerciseSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -24,11 +28,18 @@ class ExerciseSchema(BaseModel):
 class WorkoutExerciseBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     emphasis: TrainingGoal
-    sets: int
-    min_reps: int
-    max_reps: int
-    rest_seconds: int
-    recommended_weight: float | None = None
+    sets: int = Field(ge=1)
+    min_reps: int = Field(ge=1)
+    max_reps: int = Field(ge=1)
+    rest_seconds: int = Field(ge=0)
+    recommended_weight: float | None = Field(default=None, ge=0)
+
+    # runs after the individual fields are validated, so it can compare them to each other
+    @model_validator(mode="after")
+    def check_rep_range(self):
+        if self.min_reps > self.max_reps:
+            raise ValueError(f"min_reps ({self.min_reps}) cannot be greater than max_reps ({self.max_reps})")
+        return self
 
 # These schemas are separate so as not to have conflicting data with requests and not rewrite existing dataclasses to include exercise_id
 class WorkoutExerciseSchema(WorkoutExerciseBase):
@@ -58,7 +69,7 @@ class CompletedExerciseSchema(BaseModel):
 class CompletedExerciseInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     workout_exercise: WorkoutExerciseInputSchema
-    completed_sets: list[CompletedSetSchema]
+    completed_sets: list[CompletedSetSchema] = Field(min_length=1)
 
 def completed_exercise_to_domain(schema: CompletedExerciseInputSchema) -> CompletedExercise:
     return CompletedExercise(
@@ -74,7 +85,7 @@ class WorkoutSchema(BaseModel):
 class WorkoutInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     workout_type: WorkoutType
-    exercises: list[WorkoutExerciseInputSchema]
+    exercises: list[WorkoutExerciseInputSchema] = Field(min_length=1)
 
 def workout_to_domain(schema: WorkoutInputSchema) -> Workout:
     return Workout(
@@ -91,7 +102,7 @@ class CompletedWorkoutSchema(BaseModel):
 class CompletedWorkoutInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     workout: WorkoutInputSchema
-    completed_exercises: list[CompletedExerciseInputSchema]
+    completed_exercises: list[CompletedExerciseInputSchema] = Field(min_length=1)
 
 def completed_workout_to_domain(schema: CompletedWorkoutInputSchema) -> CompletedWorkout:
     return CompletedWorkout(
@@ -103,8 +114,8 @@ class UserProfileInputSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     goal: TrainingGoal
     experience: ExperienceLevel
-    days_per_week: int
-    max_workout_minutes: int
+    days_per_week: int = Field(ge=1, le=7)
+    max_workout_minutes: int = Field(ge=1)
     available_equipment: set[Equipment]
     excluded_exercise_ids: set[str]
     avoided_exercise_ids: set[str]
@@ -130,5 +141,5 @@ def user_profile_to_domain(schema: UserProfileInputSchema) -> UserProfile:
 
 class WorkoutProgramSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    workout: list[WorkoutSchema]
+    workouts: list[WorkoutSchema]
 

@@ -1,6 +1,5 @@
 # what templates exist
-from app.models import *
-from app.exercises import *
+from app.models import WorkoutSlot, WorkoutType, MovementPattern, ExerciseType, MuscleGroup, TrainingGoal
 
 
 UPPER_STRENGTH_TEMPLATE = [

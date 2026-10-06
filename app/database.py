@@ -1,5 +1,7 @@
 import sqlite3
-from app.models import *
+from app.models import (
+    CompletedExercise, CompletedSet, CompletedWorkout, TrainingGoal, Workout, WorkoutExercise, WorkoutType,
+)
 from app.exercises import EXERCISES
 from itertools import groupby
 
@@ -99,8 +101,8 @@ def _load_workout(conn, workout_id):
     completed_sets.reps,
     completed_sets.weight
     FROM completed_workouts
-    JOIN completed_exercises ON completed_exercises.completed_workout_id = completed_workouts.id
-    JOIN completed_sets ON completed_sets.completed_exercise_id = completed_exercises.id
+    LEFT JOIN completed_exercises ON completed_exercises.completed_workout_id = completed_workouts.id
+    LEFT JOIN completed_sets ON completed_sets.completed_exercise_id = completed_exercises.id
     WHERE completed_workouts.id = ?
     ORDER BY completed_exercises.id, completed_sets.id
     """, (workout_id,))
@@ -116,15 +118,20 @@ def _reconstruct_completed_workout(rows):
 
     completed_exercises = []
 
-    for exercise_row_id, group in groupby(rows, key=lambda r: r["exercise_row_id"]):
+    # LEFT JOINs keep workouts with no exercises (one row with exercise columns NULL)
+    # and exercises with no sets (one row with set columns NULL) instead of silently dropping them
+    exercise_rows = [row for row in rows if row["exercise_row_id"] is not None]
+
+    for exercise_row_id, group in groupby(exercise_rows, key=lambda r: r["exercise_row_id"]):
         group = list(group)  # groupby gives you a one-time-use iterator; materialize it into a list
         first_row_in_group = group[0]
+        set_rows = [row for row in group if row["reps"] is not None]
 
         workout_exercise = WorkoutExercise(
             exercise=EXERCISES[first_row_in_group["exercise_id"]],
             emphasis=TrainingGoal(first_row_in_group["emphasis"]),
             # rows saved before the sets column existed have NULL; fall back to the number of sets performed
-            sets=first_row_in_group["sets"] if first_row_in_group["sets"] is not None else len(group),
+            sets=first_row_in_group["sets"] if first_row_in_group["sets"] is not None else len(set_rows),
             min_reps=first_row_in_group["min_reps"],
             max_reps=first_row_in_group["max_reps"],
             rest_seconds=first_row_in_group["rest_seconds"],
@@ -133,7 +140,7 @@ def _reconstruct_completed_workout(rows):
 
         completed_sets = [
             CompletedSet(reps=row["reps"], weight=row["weight"])
-            for row in group
+            for row in set_rows
         ]
 
         completed_exercises.append(

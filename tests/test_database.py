@@ -96,3 +96,27 @@ def test_initialize_adds_sets_column_to_old_database(test_db_path):
     # old row has no stored sets, so it falls back to the number performed
     loaded_exercise = load_full_history(db_path=test_db_path)[0].completed_exercises[0]
     assert loaded_exercise.workout_exercise.sets == 1
+
+
+def test_exercise_without_sets_and_workout_without_exercises_round_trip(initialized_db):
+    from app.models import (WorkoutExercise, Workout, CompletedExercise, CompletedWorkout,
+                            TrainingGoal, WorkoutType)
+    from app.exercises import BARBELL_BENCH_PRESS
+
+    we = WorkoutExercise(exercise=BARBELL_BENCH_PRESS, emphasis=TrainingGoal.STRENGTH,
+                         sets=4, min_reps=4, max_reps=6, rest_seconds=180)
+    no_sets = CompletedWorkout(workout=Workout(WorkoutType.UPPER_STRENGTH, [we]),
+                               completed_exercises=[CompletedExercise(workout_exercise=we)],
+                               completed_at="2026-01-01T00:00:00")
+    no_exercises = CompletedWorkout(workout=Workout(WorkoutType.LOWER_STRENGTH),
+                                    completed_at="2026-01-02T00:00:00")
+    save_completed_workout(no_sets, db_path=initialized_db)
+    save_completed_workout(no_exercises, db_path=initialized_db)
+
+    loaded = load_full_history(db_path=initialized_db)
+
+    assert len(loaded) == 2
+    assert loaded[0].completed_exercises[0].completed_sets == []
+    assert loaded[0].completed_exercises[0].workout_exercise.sets == 4
+    assert loaded[1].workout.workout_type == WorkoutType.LOWER_STRENGTH
+    assert loaded[1].completed_exercises == []

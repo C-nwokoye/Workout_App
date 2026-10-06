@@ -1,8 +1,12 @@
-from app.models import *
-from app.exercises import *
-from app.generator import *
-from app.database import *
-from api.schemas import *
+from app.models import (
+    CompletedExercise, CompletedSet, CompletedWorkout, Equipment, ExperienceLevel, TrainingGoal, UserProfile,
+    Workout, WorkoutExercise, WorkoutType,
+)
+from app.exercises import BACK_SQUAT, BARBELL_BENCH_PRESS, BULGARIAN_SPLIT_SQUAT, INCLINE_DUMBBELL_BENCH_PRESS
+from app.templates import FIVE_DAY_TEMPLATE
+from app.generator import generate_workout_program
+from app.database import initialize_full_schema, load_full_history
+from api.schemas import CompletedWorkoutSchema
 
 
 def print_workout_history(history: list[CompletedWorkout]) -> None:

@@ -1,4 +1,5 @@
 # tests/test_api.py
+import copy
 import os
 import pytest
 from fastapi.testclient import TestClient
@@ -91,7 +92,48 @@ def test_post_completed_workout_unknown_exercise_id(client):
             "emphasis": "strength", "sets": 3, "min_reps": 8, "max_reps": 12,
             "rest_seconds": 90, "recommended_weight": None,
         }]},
-        "completed_exercises": [],
+        "completed_exercises": VALID_PAYLOAD["completed_exercises"],
     }
     response = client.post("/completed-workouts", json=bad_payload)
     assert response.status_code == 422
+    assert "Unknown exercise_id" in response.json()["detail"]
+
+
+def _payload_with(**workout_exercise_overrides):
+    # deep copy of VALID_PAYLOAD with fields of the completed exercise's workout_exercise replaced
+    payload = copy.deepcopy(VALID_PAYLOAD)
+    payload["completed_exercises"][0]["workout_exercise"].update(workout_exercise_overrides)
+    return payload
+
+
+@pytest.mark.parametrize("overrides", [
+    {"sets": 0},
+    {"sets": -3},
+    {"min_reps": 0},
+    {"min_reps": 10, "max_reps": 2},
+    {"rest_seconds": -1},
+    {"recommended_weight": -5.0},
+])
+def test_post_completed_workout_rejects_invalid_prescription(client, overrides):
+    response = client.post("/completed-workouts", json=_payload_with(**overrides))
+    assert response.status_code == 422
+    assert load_full_history(db_path=TEST_DB_PATH) == []
+
+
+def test_post_completed_workout_rejects_negative_set_values(client):
+    payload = copy.deepcopy(VALID_PAYLOAD)
+    payload["completed_exercises"][0]["completed_sets"][0] = {"reps": -1, "weight": -10.0}
+    assert client.post("/completed-workouts", json=payload).status_code == 422
+
+
+def test_post_completed_workout_rejects_empty_lists(client):
+    no_sets = copy.deepcopy(VALID_PAYLOAD)
+    no_sets["completed_exercises"][0]["completed_sets"] = []
+    no_exercises = copy.deepcopy(VALID_PAYLOAD)
+    no_exercises["completed_exercises"] = []
+    no_prescribed = copy.deepcopy(VALID_PAYLOAD)
+    no_prescribed["workout"]["exercises"] = []
+
+    for payload in (no_sets, no_exercises, no_prescribed):
+        assert client.post("/completed-workouts", json=payload).status_code == 422
+    assert load_full_history(db_path=TEST_DB_PATH) == []

@@ -7,9 +7,12 @@
 
 from datetime import datetime, timedelta
 
-from app.models import *
-
-from app.exercises import *
+from app.models import (
+    CompletedExercise, CompletedSet, CompletedWorkout, TrainingGoal, Workout, WorkoutExercise, WorkoutType,
+)
+from app.exercises import (
+    BARBELL_BENCH_PRESS, BARBELL_ROW, DUMBBELL_LATERAL_RAISE, INCLINE_DUMBBELL_BENCH_PRESS, OVERHEAD_PRESS,
+)
 
 
 def _days_ago(n: int) -> str:

@@ -5,7 +5,7 @@ from datetime import datetime
 class TrainingGoal(Enum):
     STRENGTH = "strength" 
     HYPERTROPHY = "hypertrophy" 
-    STRENGTH_HYPERTROPHY = "strength_Hypertrophy"
+    STRENGTH_HYPERTROPHY = "strength_hypertrophy"
 
 class ExperienceLevel(Enum):
     BEGINNER = "beginner"
