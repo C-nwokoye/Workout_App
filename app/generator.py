@@ -25,7 +25,9 @@ def get_candidates_for_slot(eligible_exercise_ids: set[str], slot: WorkoutSlot) 
     return candidate_ids
 
 # helper function for select_exercise
-# creates tuples to be used within a max function
+# creates tuples to be used within a max function. tuples compare left to right, so the order is the priority:
+# not avoided > suitability > preferred > not used this week > id (deterministic tie-break).
+# preferred ranks above weekly variety on purpose: a preferred exercise may repeat across days of the week
 def rank_by_preference(user: UserProfile, candidate_ids: set[str], exercises_used_this_week_ids: set[str], slot: WorkoutSlot) -> set[str]:
     options = set()
     for id in candidate_ids:

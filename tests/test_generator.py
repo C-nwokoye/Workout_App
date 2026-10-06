@@ -221,3 +221,12 @@ def test_zero_recommended_weight_is_not_treated_as_missing(fake_registry):
     history = [CompletedWorkout(workout=Workout(workout_type=None, exercises=[workout_exercise]),
                                 completed_exercises=[completed])]
     assert generator.get_next_recommended_weight("fake_bench", TrainingGoal.STRENGTH, history) == 0.0
+
+
+def test_preferred_exercise_can_repeat_within_week(fake_registry, strength_chest_slot):
+    # preference outranks weekly variety: already used this week, but preferred, so it is picked again
+    profile = make_profile(preferred_exercise_ids={"fake_bench"})
+    candidates = {"fake_bench", "fake_bench_2"}
+    used_this_week = {"fake_bench"}
+    chosen = generator.select_exercise(profile, candidates, set(), used_this_week, strength_chest_slot)
+    assert chosen == "fake_bench"
