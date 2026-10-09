@@ -211,6 +211,7 @@ def _load_workout(conn, workout_id):
     cur.execute("""
     SELECT
     completed_workouts.id AS workout_id,
+    completed_workouts.program_day_id,
     completed_workouts.workout_type,
     completed_workouts.completed_at,
     completed_exercises.id AS exercise_row_id,
@@ -282,6 +283,8 @@ def _reconstruct_completed_workout(rows):
         workout=workout,
         completed_exercises=completed_exercises,
         completed_at=completed_at,
+        id=first["workout_id"],
+        program_day_id=first["program_day_id"],
     )
 
 

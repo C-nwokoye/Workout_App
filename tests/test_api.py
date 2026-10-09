@@ -146,6 +146,12 @@ def test_log_program_day(client, program):
 
     history = client.get(f"{USER}/history").json()
     assert len(history) == 1
+    assert history[0]["id"] == response.json()["id"]
+    assert history[0]["program_day_id"] == day["id"]
+    # program-only fields are left out of history instead of coming back null
+    assert "id" not in history[0]["workout"] and "completed" not in history[0]["workout"]
+    assert "id" not in history[0]["workout"]["exercises"][0]
+    assert "id" not in history[0]["completed_exercises"][0]["workout_exercise"]
     assert history[0]["completed_at"] == "2026-03-01T23:30:00.000000+00:00"  # normalized to UTC
     # the prescription in history came from the saved program, not the request
     assert history[0]["completed_exercises"][0]["workout_exercise"]["sets"] == day["exercises"][0]["sets"]

@@ -32,9 +32,9 @@ class OptionsSchema(BaseModel):
     experience_levels: list[ExperienceLevel]
     equipment: list[Equipment]
 
-class WorkoutExerciseSchema(BaseModel):
+# what was prescribed for an exercise; history uses this on its own since program ids don't apply there
+class PrescribedExerciseSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: int | None = None # the program exercise id, used when logging; None in history
     exercise: ExerciseSchema
     emphasis: TrainingGoal
     sets: int
@@ -43,23 +43,34 @@ class WorkoutExerciseSchema(BaseModel):
     rest_seconds: int
     recommended_weight: float | None = None
 
+class WorkoutExerciseSchema(PrescribedExerciseSchema):
+    id: int | None = None # the program exercise id, used when logging
+
 class CompletedExerciseSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    workout_exercise: WorkoutExerciseSchema
+    workout_exercise: PrescribedExerciseSchema
     completed_sets: list[CompletedSetSchema]
 
 class WorkoutSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: int | None = None # the program day id, used when logging; None in history
+    id: int | None = None # the program day id, used when logging
     workout_type: WorkoutType
     completed: bool = False
     exercises: list[WorkoutExerciseSchema]
 
+# a logged workout's prescription, without the program-only id and completed fields
+class HistoryWorkoutSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    workout_type: WorkoutType
+    exercises: list[PrescribedExerciseSchema]
+
 class CompletedWorkoutSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    workout: WorkoutSchema
-    completed_exercises: list[CompletedExerciseSchema]
+    id: int # the history record id, returned when the workout is logged
+    program_day_id: int | None = None # None for workouts saved before programs existed
     completed_at: str
+    workout: HistoryWorkoutSchema
+    completed_exercises: list[CompletedExerciseSchema]
 
 class WorkoutProgramSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)

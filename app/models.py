@@ -197,6 +197,8 @@ class CompletedWorkout:
     completed_exercises: list[CompletedExercise] = field(default_factory=list)
     completed_at: str = field(default_factory=utc_now_iso) # when the workout was performed
     # iso 8601 format sorts correctly as text
+    id: int | None = None # set once the workout is saved to history
+    program_day_id: int | None = None # the program day it was logged against, if any
 
 
 

@@ -56,6 +56,13 @@ def test_history_is_loaded_oldest_first(initialized_db, sample_completed_workout
     assert completed_ats == sorted(completed_ats)
 
 
+def test_loaded_history_carries_its_ids(initialized_db, sample_completed_workouts):
+    saved_id = save_completed_workout(sample_completed_workouts[0], DEFAULT_USER_ID)
+    loaded = load_full_history(DEFAULT_USER_ID)[0]
+    assert loaded.id == saved_id
+    assert loaded.program_day_id is None # saved without a program day
+
+
 def test_prescribed_sets_round_trip_when_fewer_sets_performed(initialized_db):
     from app.models import (WorkoutExercise, Workout, CompletedExercise, CompletedSet,
                             CompletedWorkout, TrainingGoal, WorkoutType)
