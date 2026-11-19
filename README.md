@@ -1,8 +1,8 @@
 # Workout App
 
 Generates a weekly strength/hypertrophy program from a user's profile (equipment, preferences) and recommends
-weights using their logged workout history (progressive overload). Back end is FastAPI + SQLite; there is no
-front end yet.
+weights using their logged workout history (progressive overload). Back end is FastAPI + SQLite; front end is
+React + TypeScript (Vite) in `web/`.
 
 ## Setup
 
@@ -25,6 +25,19 @@ Interactive API docs: http://127.0.0.1:8000/docs
 The database file defaults to `workout_history.db` in the working directory. Set `WORKOUT_DB_PATH` to use a
 different file. Tables are created (and older databases migrated) when the server starts.
 
+### Front end
+
+Requires Node 20+. With the API running, in a second terminal:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The Vite dev server forwards `/api/...` requests to the API at
+`http://127.0.0.1:8000` (see `web/vite.config.ts`), so the API needs no CORS setup.
+
 ## Test
 
 ```bash
@@ -40,6 +53,7 @@ Tests use a temporary database per test and never touch `workout_history.db`.
 | `app/` | Plain-Python domain layer: models, exercise catalog, templates, generator, storage, and the program service. Must not import pydantic, fastapi, or `api/` (enforced by `tests/test_architecture.py`). |
 | `api/` | FastAPI routes and Pydantic schemas. Converts requests into domain objects and domain objects into responses. |
 | `tests/` | pytest suite. |
+| `web/` | React + TypeScript front end. `src/api/` holds the typed API client (types mirror `api/schemas.py`); `src/components/` holds the screens. |
 
 ## Using the API
 
