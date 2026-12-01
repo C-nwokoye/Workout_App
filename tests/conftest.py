@@ -1,26 +1,44 @@
 # fixtures to be used in our test file. automatically imported
+import os
+
+import psycopg
 import pytest
 
-from app.database import get_connection, initialize_full_schema
+from app.database import initialize_full_schema
 from app.models import UserProfile, TrainingGoal, ExperienceLevel, Equipment
 from sample_data import build_sample_completed_workouts
 
-@pytest.fixture
-def test_db_path(tmp_path, monkeypatch):
-    # tmp_path is a fresh temporary directory per test that pytest cleans up itself.
-    # setting WORKOUT_DB_PATH points every database call that isn't given an explicit path at this file,
-    # so code under test (including API routes) never touches the real workout_history.db
-    path = str(tmp_path / "test_workout_app.db")
-    monkeypatch.setenv("WORKOUT_DB_PATH", path)
-    return path
+# a separate database on the same server as development (docker-compose.yml), so tests never touch real data
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://workout:workout@localhost:5432/workout_test")
+
+
+@pytest.fixture(scope="session")
+def _test_database():
+    # create the test database once per test run if it doesn't exist yet.
+    # CREATE DATABASE can't run inside a transaction, hence autocommit
+    server_url, _, db_name = TEST_DATABASE_URL.rpartition("/")
+    with psycopg.connect(f"{server_url}/postgres", autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)).fetchone() is None:
+            conn.execute(f'CREATE DATABASE "{db_name}"')
+    return TEST_DATABASE_URL
 
 
 @pytest.fixture
-def initialized_db(test_db_path):
-    initialize_full_schema(test_db_path)
-    return test_db_path            # <- nothing to clean up here specifically;
-                                    #    test_db_path's own yield/cleanup already
-                                    #    covers deleting the file afterward
+def test_db_url(_test_database, monkeypatch):
+    # every test starts from an empty database: dropping the schema removes all tables, rows, and id sequences.
+    # setting DATABASE_URL points every database call that isn't given an explicit url at the test database,
+    # so code under test (including API routes) never touches the development database
+    with psycopg.connect(_test_database, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+    monkeypatch.setenv("DATABASE_URL", _test_database)
+    return _test_database
+
+
+@pytest.fixture
+def initialized_db(test_db_url):
+    initialize_full_schema(test_db_url)
+    return test_db_url
 
 
 @pytest.fixture

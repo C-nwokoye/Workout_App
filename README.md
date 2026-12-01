@@ -1,17 +1,23 @@
 # Workout App
 
 Generates a weekly strength/hypertrophy program from a user's profile (equipment, preferences) and recommends
-weights using their logged workout history (progressive overload). Back end is FastAPI + SQLite; front end is
+weights using their logged workout history (progressive overload). Back end is FastAPI + PostgreSQL; front end is
 React + TypeScript (Vite) in `web/`.
 
 ## Setup
 
-Requires Python 3.12+.
+Requires Python 3.12+ and Docker (for the local database).
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+```
+
+Start the local Postgres database (defined in `docker-compose.yml`; its data persists between restarts):
+
+```bash
+docker compose up -d
 ```
 
 ## Run
@@ -22,8 +28,9 @@ uvicorn api.routes:app --reload
 
 Interactive API docs: http://127.0.0.1:8000/docs
 
-The database file defaults to `workout_history.db` in the working directory. Set `WORKOUT_DB_PATH` to use a
-different file. Tables are created (and older databases migrated) when the server starts.
+The API connects to `DATABASE_URL`, which defaults to the local Docker database
+(`postgresql://workout:workout@localhost:5432/workout`). In production, set it to the Neon connection string.
+Tables are created when the server starts.
 
 ### Front end
 
@@ -44,7 +51,8 @@ Open http://localhost:5173. The Vite dev server forwards `/api/...` requests to 
 pytest
 ```
 
-Tests use a temporary database per test and never touch `workout_history.db`.
+Tests need the Docker database running. They use a separate `workout_test` database (created automatically,
+or set `TEST_DATABASE_URL`) that is emptied before each test, so they never touch development data.
 
 ## Layout
 

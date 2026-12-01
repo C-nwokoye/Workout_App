@@ -80,48 +80,14 @@ def test_prescribed_sets_round_trip_when_fewer_sets_performed(initialized_db):
     assert len(loaded_exercise.completed_sets) == 2
 
 
-def test_initialize_adds_sets_column_to_old_database(test_db_path):
-    from app.database import get_connection, initialize_full_schema
-
-    # simulate a database created before the sets column existed
-    conn = get_connection(test_db_path)
-    with conn:
-        conn.execute("CREATE TABLE completed_workouts (id INTEGER PRIMARY KEY, workout_type TEXT NOT NULL, completed_at TEXT NOT NULL)")
-        conn.execute("""CREATE TABLE completed_exercises (id INTEGER PRIMARY KEY, completed_workout_id INTEGER NOT NULL,
-                        exercise_id TEXT NOT NULL, emphasis TEXT NOT NULL, min_reps INTEGER NOT NULL, max_reps INTEGER NOT NULL,
-                        rest_seconds INTEGER NOT NULL, recommended_weight REAL)""")
-        conn.execute("CREATE TABLE completed_sets (id INTEGER PRIMARY KEY, completed_exercise_id INTEGER NOT NULL, reps INTEGER NOT NULL, weight REAL NOT NULL)")
-        conn.execute("INSERT INTO completed_workouts VALUES (1, 'upper_strength', '2026-01-01T00:00:00')")
-        conn.execute("INSERT INTO completed_exercises VALUES (1, 1, 'barbell_bench_press', 'strength', 4, 6, 180, 185.0)")
-        conn.execute("INSERT INTO completed_sets VALUES (1, 1, 6, 185.0)")
-    conn.close()
-
-    initialize_full_schema(test_db_path)
-
-    # old row has no stored sets, so it falls back to the number performed
-    loaded_workout = load_full_history(DEFAULT_USER_ID)[0]
-    assert loaded_workout.completed_exercises[0].workout_exercise.sets == 1
-
-    # naive local timestamp converted to UTC, and created_at backfilled from it
-    from datetime import datetime
-    expected = datetime.fromisoformat("2026-01-01T00:00:00").astimezone().isoformat()
-    assert datetime.fromisoformat(loaded_workout.completed_at) == datetime.fromisoformat(expected)
-    assert loaded_workout.completed_at.endswith("+00:00")
-    conn = get_connection(test_db_path)
-    created_at = conn.execute("SELECT created_at FROM completed_workouts").fetchone()["created_at"]
-    conn.close()
-    assert created_at == loaded_workout.completed_at
-
-
 def test_save_records_created_at_separately_from_completed_at(initialized_db, sample_completed_workouts):
     from app.database import get_connection
 
     oldest = min(sample_completed_workouts, key=lambda cw: cw.completed_at)
     save_completed_workout(oldest, DEFAULT_USER_ID)
 
-    conn = get_connection(initialized_db)
-    row = conn.execute("SELECT completed_at, created_at FROM completed_workouts").fetchone()
-    conn.close()
+    with get_connection(initialized_db) as conn:
+        row = conn.execute("SELECT completed_at, created_at FROM completed_workouts").fetchone()
     assert row["completed_at"] == oldest.completed_at
     assert row["created_at"] > row["completed_at"]  # saved now, performed days ago
 
@@ -165,7 +131,6 @@ def test_initialize_is_idempotent_and_seeds_default_user(initialized_db):
     from app.database import get_connection, initialize_full_schema
 
     initialize_full_schema()  # running again must not fail or duplicate the default user
-    conn = get_connection()
-    users = conn.execute("SELECT id, name FROM users").fetchall()
-    conn.close()
+    with get_connection() as conn:
+        users = conn.execute("SELECT id, name FROM users").fetchall()
     assert [(u["id"], u["name"]) for u in users] == [(DEFAULT_USER_ID, "default")]

@@ -7,8 +7,8 @@ from app.database import DEFAULT_USER_ID, load_full_history
 
 
 @pytest.fixture
-def client(test_db_path):
-    # test_db_path points WORKOUT_DB_PATH at a temporary file; using the client as a context manager
+def client(test_db_url):
+    # test_db_url points DATABASE_URL at an empty test database; using the client as a context manager
     # runs the app's startup (lifespan), which creates the schema there just like a real server start
     with TestClient(routes_module.app) as test_client:
         yield test_client

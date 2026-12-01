@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from app.database import initialize_full_schema, load_full_history
+from app.database import close_pools, initialize_full_schema, load_full_history
 from app.errors import ConflictError, NotFoundError
 from app.exercises import EXERCISES
 from app.models import Equipment, ExperienceLevel, TrainingGoal
@@ -14,9 +14,11 @@ from api.schemas import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # runs once when the server starts: creates the tables if missing and migrates older databases
+    # runs once when the server starts: creates the tables if missing
     initialize_full_schema()
     yield
+    # runs once when the server stops: closes the pooled database connections
+    close_pools()
 
 app = FastAPI(lifespan=lifespan)
 
