@@ -7,6 +7,12 @@ export type Equipment = string
 export type MuscleGroup = string
 export type WorkoutType = string
 
+export interface User {
+  id: number
+  username: string
+  created_at: string
+}
+
 export interface Exercise {
   id: string
   name: string

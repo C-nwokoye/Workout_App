@@ -1,5 +1,10 @@
-# saving and loading users and their profiles
+# saving and loading users, their login sessions, and their profiles
+import secrets
+
+import psycopg
+
 from app.database import get_connection
+from app.errors import ConflictError
 from app.models import User, UserProfile, TrainingGoal, ExperienceLevel, Equipment, utc_now_iso
 
 # maps each preference column in user_profile_exercises to the UserProfile field it fills
@@ -9,17 +14,64 @@ _PREFERENCE_FIELDS = {
     "preferred": "preferred_exercise_ids",
 }
 
-def create_user(name: str, db_url: str | None = None) -> User:
+def _user_from_row(row) -> User:
+    return User(id=row["id"], username=row["username"], created_at=row["created_at"])
+
+# password hashing happens in app.auth; this only stores the result
+def create_user(username: str, password_hash: str, db_url: str | None = None) -> User:
     created_at = utc_now_iso()
-    with get_connection(db_url) as conn:
-        user_id = conn.execute("INSERT INTO users (name, created_at) VALUES (%s, %s) RETURNING id",
-                               (name, created_at)).fetchone()["id"]
-    return User(id=user_id, name=name, created_at=created_at)
+    try:
+        with get_connection(db_url) as conn:
+            user_id = conn.execute("INSERT INTO users (username, password_hash, created_at) VALUES (%s, %s, %s) RETURNING id",
+                                   (username, password_hash, created_at)).fetchone()["id"]
+    except psycopg.errors.UniqueViolation:
+        raise ConflictError(f"Username {username!r} is taken")
+    return User(id=user_id, username=username, created_at=created_at)
 
 def get_user(user_id: int, db_url: str | None = None) -> User | None:
     with get_connection(db_url) as conn:
-        row = conn.execute("SELECT id, name, created_at FROM users WHERE id = %s", (user_id,)).fetchone()
-    return User(id=row["id"], name=row["name"], created_at=row["created_at"]) if row else None
+        row = conn.execute("SELECT id, username, created_at FROM users WHERE id = %s", (user_id,)).fetchone()
+    return _user_from_row(row) if row else None
+
+def list_users(db_url: str | None = None) -> list[User]:
+    with get_connection(db_url) as conn:
+        rows = conn.execute("SELECT id, username, created_at FROM users ORDER BY id").fetchall()
+    return [_user_from_row(row) for row in rows]
+
+# the user and their stored password hash, for checking a login
+def load_login(username: str, db_url: str | None = None) -> tuple[User, str] | None:
+    with get_connection(db_url) as conn:
+        row = conn.execute("SELECT id, username, created_at, password_hash FROM users WHERE username = %s",
+                           (username,)).fetchone()
+    return (_user_from_row(row), row["password_hash"]) if row else None
+
+# returns False if there is no such user
+def set_password_hash(username: str, password_hash: str, db_url: str | None = None) -> bool:
+    with get_connection(db_url) as conn:
+        cur = conn.execute("UPDATE users SET password_hash = %s WHERE username = %s", (password_hash, username))
+    return cur.rowcount == 1
+
+# --- sessions: a random token per login, kept until logout ---
+
+def create_session(user_id: int, db_url: str | None = None) -> str:
+    token = secrets.token_urlsafe(32)
+    with get_connection(db_url) as conn:
+        conn.execute("INSERT INTO sessions (token, user_id, created_at) VALUES (%s, %s, %s)",
+                     (token, user_id, utc_now_iso()))
+    return token
+
+def get_session_user(token: str, db_url: str | None = None) -> User | None:
+    with get_connection(db_url) as conn:
+        row = conn.execute("""
+        SELECT users.id, users.username, users.created_at FROM sessions
+        JOIN users ON users.id = sessions.user_id
+        WHERE sessions.token = %s
+        """, (token,)).fetchone()
+    return _user_from_row(row) if row else None
+
+def delete_session(token: str, db_url: str | None = None) -> None:
+    with get_connection(db_url) as conn:
+        conn.execute("DELETE FROM sessions WHERE token = %s", (token,))
 
 # creates or replaces the user's profile
 def save_profile(user_id: int, profile: UserProfile, db_url: str | None = None) -> None:

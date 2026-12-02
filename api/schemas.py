@@ -79,13 +79,14 @@ class WorkoutProgramSchema(BaseModel):
     week_end: str
     workouts: list[WorkoutSchema]
 
-class UserCreateSchema(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+class LoginSchema(BaseModel):
+    username: str
+    password: str
 
 class UserSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    name: str
+    username: str
     created_at: str
 
 # used for both saving (request) and reading (response) a profile

@@ -3,15 +3,30 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.routes as routes_module
-from app.database import DEFAULT_USER_ID, load_full_history
+from app.auth import create_account
+from app.database import load_full_history
+
+PASSWORD = "correct horse"
 
 
 @pytest.fixture
-def client(test_db_url):
+def anon_client(test_db_url):
     # test_db_url points DATABASE_URL at an empty test database; using the client as a context manager
     # runs the app's startup (lifespan), which creates the schema there just like a real server start
     with TestClient(routes_module.app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def account(anon_client):
+    return create_account("sam", PASSWORD)
+
+
+@pytest.fixture
+def client(anon_client, account):
+    # the test client keeps cookies between requests like a browser, so after this every request is logged in
+    assert anon_client.post("/auth/login", json={"username": "sam", "password": PASSWORD}).status_code == 200
+    return anon_client
 
 
 PROFILE_PAYLOAD = {
@@ -23,7 +38,7 @@ PROFILE_PAYLOAD = {
     "excluded_exercise_ids": [], "avoided_exercise_ids": [], "preferred_exercise_ids": ["barbell_bench_press"],
 }
 
-USER = f"/users/{DEFAULT_USER_ID}"
+USER = "/me"
 
 
 @pytest.fixture
@@ -64,28 +79,66 @@ def test_options_lists_enum_values(client):
     assert "barbell" in options["equipment"]
 
 
-# --- users and profiles ---
+# --- login ---
 
-def test_default_user_exists(client):
-    response = client.get(USER)
+def test_login_sets_a_session_cookie(anon_client, account):
+    response = anon_client.post("/auth/login", json={"username": "sam", "password": PASSWORD})
     assert response.status_code == 200
-    assert response.json()["name"] == "default"
+    assert response.json()["username"] == "sam"
+    assert "session" in anon_client.cookies
+    assert anon_client.get("/auth/me").json()["id"] == account.id
 
 
-def test_create_user(client):
-    response = client.post("/users", json={"name": "Sam"})
-    assert response.status_code == 201
-    user = response.json()
-    assert client.get(f"/users/{user['id']}").json() == user
+def test_login_ignores_username_case_and_spaces(anon_client, account):
+    assert anon_client.post("/auth/login", json={"username": " Sam ", "password": PASSWORD}).status_code == 200
 
 
-def test_unknown_user_is_404(client):
-    assert client.get("/users/999").status_code == 404
-    assert client.get("/users/999/profile").status_code == 404
-    assert client.put("/users/999/profile", json=PROFILE_PAYLOAD).status_code == 404
-    assert client.get("/users/999/program/current").status_code == 404
-    assert client.get("/users/999/history").status_code == 404
+@pytest.mark.parametrize("username, password", [("sam", "wrong password"), ("nobody", PASSWORD)])
+def test_login_rejects_bad_credentials(anon_client, account, username, password):
+    response = anon_client.post("/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Wrong username or password"
+    assert "session" not in anon_client.cookies
 
+
+@pytest.mark.parametrize("method, path", [
+    ("get", "/auth/me"), ("get", "/me/profile"), ("put", "/me/profile"), ("get", "/me/program/current"),
+    ("post", "/me/program/days/1/log"), ("get", "/me/history"),
+])
+def test_user_routes_need_a_login(anon_client, method, path):
+    assert anon_client.request(method, path, json={}).status_code == 401
+
+
+def test_unknown_session_cookie_is_rejected(anon_client):
+    anon_client.cookies.set("session", "made-up-token")
+    assert anon_client.get("/auth/me").status_code == 401
+
+
+def test_logout_ends_the_session(client):
+    token = client.cookies["session"]
+    assert client.post("/auth/logout").status_code == 204
+    assert client.get("/auth/me").status_code == 401
+    # the old token no longer works even if a browser still sends it
+    client.cookies.set("session", token)
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_users_only_see_their_own_data(client, program):
+    day = program["workouts"][0]
+    assert client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(day)).status_code == 201
+
+    create_account("alex", PASSWORD)
+    client.post("/auth/logout")
+    client.post("/auth/login", json={"username": "alex", "password": PASSWORD})
+
+    assert client.get(f"{USER}/history").json() == []
+    assert client.get(f"{USER}/profile").status_code == 404
+    # another user's program day can't be logged
+    assert client.post(f"{USER}/program/days/{program['workouts'][1]['id']}/log",
+                       json=_log_payload(program["workouts"][1])).status_code == 404
+
+
+# --- profiles ---
 
 def test_profile_save_and_read(client):
     assert client.get(f"{USER}/profile").status_code == 404  # none saved yet
@@ -157,7 +210,7 @@ def test_log_program_day(client, program):
     assert history[0]["completed_exercises"][0]["workout_exercise"]["sets"] == day["exercises"][0]["sets"]
 
 
-def test_log_defaults_completed_at_to_server_time(client, program):
+def test_log_defaults_completed_at_to_server_time(client, account, program):
     from datetime import datetime, timezone
 
     day = program["workouts"][0]
@@ -165,7 +218,7 @@ def test_log_defaults_completed_at_to_server_time(client, program):
     client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(day))
     after = datetime.now(timezone.utc)
 
-    completed_at = datetime.fromisoformat(load_full_history(DEFAULT_USER_ID)[0].completed_at)
+    completed_at = datetime.fromisoformat(load_full_history(account.id)[0].completed_at)
     assert before <= completed_at <= after
 
 
@@ -180,11 +233,11 @@ def test_log_unknown_day_is_404(client, program):
     assert client.post(f"{USER}/program/days/99999/log", json=_log_payload(day)).status_code == 404
 
 
-def test_log_exercise_from_another_day_is_422(client, program):
+def test_log_exercise_from_another_day_is_422(client, account, program):
     day, other_day = program["workouts"][0], program["workouts"][1]
     response = client.post(f"{USER}/program/days/{day['id']}/log", json=_log_payload(other_day))
     assert response.status_code == 422
-    assert load_full_history(DEFAULT_USER_ID) == []
+    assert load_full_history(account.id) == []
 
 
 @pytest.mark.parametrize("make_payload", [
@@ -199,10 +252,10 @@ def test_log_exercise_from_another_day_is_422(client, program):
     lambda day: _log_payload(day, completed_at="2999-01-01T00:00:00+00:00"),                # in the future
     lambda day: _log_payload(day, completed_at="not a date"),
 ])
-def test_log_rejects_invalid_payload(client, program, make_payload):
+def test_log_rejects_invalid_payload(client, account, program, make_payload):
     day = program["workouts"][0]
     assert client.post(f"{USER}/program/days/{day['id']}/log", json=make_payload(day)).status_code == 422
-    assert load_full_history(DEFAULT_USER_ID) == []
+    assert load_full_history(account.id) == []
 
 
 def test_history_starts_empty(client):

@@ -30,7 +30,8 @@ Interactive API docs: http://127.0.0.1:8000/docs
 
 The API connects to `DATABASE_URL`, which defaults to the local Docker database
 (`postgresql://workout:workout@localhost:5432/workout`). In production, set it to the Neon connection string.
-Tables are created when the server starts.
+Tables are created when the server starts. Tables that already exist are left as they are, so after a schema
+change reset the local database with `docker compose down -v && docker compose up -d` (this deletes its data).
 
 ### Front end
 
@@ -65,14 +66,34 @@ or set `TEST_DATABASE_URL`) that is emptied before each test, so they never touc
 
 ## Using the API
 
-There is no login yet. A default user with id `1` is created automatically; create more with `POST /users`.
+Everything under `/me` needs a login. There is no sign-up page; accounts are created from the command line
+(see Accounts below).
+
+- `POST /auth/login` with `{"username", "password"}` sets an HttpOnly `session` cookie that lasts 30 days.
+- `POST /auth/logout` ends the session. `GET /auth/me` returns the logged-in user, or 401.
 
 1. `GET /options` and `GET /exercises`: values for building the profile form.
-2. `PUT /users/1/profile`: save the profile.
-3. `GET /users/1/program/current`: this week's program. A new one is generated when the previous week ends.
+2. `PUT /me/profile`: save the profile.
+3. `GET /me/program/current`: this week's program. A new one is generated when the previous week ends.
    Weeks run back to back; after a gap longer than a week, the new week starts from now. Changing the profile
    regenerates the current week only if none of its days have been logged yet.
-4. `POST /users/1/program/days/{day_id}/log`: log a day. Send the sets performed for each
+4. `POST /me/program/days/{day_id}/log`: log a day. Send the sets performed for each
    `program_exercise_id` (the exercise `id` in the program), plus an optional `completed_at` with a timezone
    offset. Leaving out an exercise counts as skipping it. Each day can be logged once.
-5. `GET /users/1/history`: logged workouts, oldest first.
+5. `GET /me/history`: logged workouts, oldest first.
+
+## Accounts
+
+Accounts are managed with a script that uses the same `DATABASE_URL` as the server. Usernames are stored
+lowercase; passwords need at least 8 characters and are stored as argon2 hashes.
+
+```bash
+python -m app.accounts create alice
+python -m app.accounts set-password alice
+python -m app.accounts list
+```
+
+To manage production accounts, run it with `DATABASE_URL` set to the Neon connection string.
+
+In production, set `COOKIE_SECURE=1` so the session cookie is only sent over HTTPS. Leave it unset locally,
+where the app runs over plain http.

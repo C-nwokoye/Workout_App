@@ -5,6 +5,7 @@ import psycopg
 import pytest
 
 from app.database import initialize_full_schema
+from app.user_store import create_user
 from app.models import UserProfile, TrainingGoal, ExperienceLevel, Equipment
 from sample_data import build_sample_completed_workouts
 
@@ -39,6 +40,12 @@ def test_db_url(_test_database, monkeypatch):
 def initialized_db(test_db_url):
     initialize_full_schema(test_db_url)
     return test_db_url
+
+
+@pytest.fixture
+def user_id(initialized_db):
+    # most tests just need someone to own the data; the password hash is never checked here
+    return create_user("default", "not-a-real-hash").id
 
 
 @pytest.fixture

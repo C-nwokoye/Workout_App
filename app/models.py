@@ -174,7 +174,7 @@ class WorkoutProgram:
 @dataclass
 class User:
     id: int
-    name: str
+    username: str
     created_at: str
 
 @dataclass
